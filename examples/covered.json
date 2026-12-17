@@ -1,0 +1,91 @@
+{
+  "decision": "COVERED",
+  "applicable_coverage": "Article 7.1",
+  "applicable_exclusions": [],
+  "deductible": {
+    "amount": 300.00,
+    "currency": "EUR"
+  },
+  "evidence": [
+    {
+      "document_id": "cc99c8c8-2c7c-45fc-9220-b1e43579e445",
+      "source_type": "POLICY",
+      "field": "policy number",
+      "quote": "Policy number: DEMO-MOTOR-7",
+      "line": 1
+    },
+    {
+      "document_id": "cc99c8c8-2c7c-45fc-9220-b1e43579e445",
+      "source_type": "POLICY",
+      "field": "coverage period",
+      "quote": "Coverage period: 2026-01-01 to 2026-12-31",
+      "line": 2
+    },
+    {
+      "document_id": "cc99c8c8-2c7c-45fc-9220-b1e43579e445",
+      "source_type": "POLICY",
+      "field": "deductible",
+      "quote": "Deductible: EUR 300.00",
+      "line": 3
+    },
+    {
+      "document_id": "cc99c8c8-2c7c-45fc-9220-b1e43579e445",
+      "source_type": "POLICY",
+      "field": "Article 7.1",
+      "quote": "Article 7.1 - Collision damage to the insured vehicle is covered.",
+      "line": 4
+    },
+    {
+      "document_id": "cc99c8c8-2c7c-45fc-9220-b1e43579e445",
+      "source_type": "POLICY",
+      "field": "Article 9.4",
+      "quote": "Article 9.4 - Excluded if the policyholder was driving with BAC > 0.80.",
+      "line": 5
+    },
+    {
+      "document_id": "bd9d2155-61fc-45c1-aa36-86509a98f687",
+      "source_type": "CLAIM",
+      "field": "policy number",
+      "quote": "Policy number: DEMO-MOTOR-7",
+      "line": 1
+    },
+    {
+      "document_id": "bd9d2155-61fc-45c1-aa36-86509a98f687",
+      "source_type": "CLAIM",
+      "field": "incident date",
+      "quote": "Incident date: 2026-08-03",
+      "line": 2
+    },
+    {
+      "document_id": "bd9d2155-61fc-45c1-aa36-86509a98f687",
+      "source_type": "CLAIM",
+      "field": "incident type",
+      "quote": "Incident type: Collision",
+      "line": 3
+    },
+    {
+      "document_id": "bd9d2155-61fc-45c1-aa36-86509a98f687",
+      "source_type": "CLAIM",
+      "field": "damage",
+      "quote": "Damage: Insured vehicle",
+      "line": 4
+    },
+    {
+      "document_id": "bd9d2155-61fc-45c1-aa36-86509a98f687",
+      "source_type": "CLAIM",
+      "field": "policyholder as driver",
+      "quote": "Driver: Policyholder",
+      "line": 5
+    },
+    {
+      "document_id": "bd9d2155-61fc-45c1-aa36-86509a98f687",
+      "source_type": "CLAIM",
+      "field": "policyholder BAC",
+      "quote": "Police observation: The policyholder's BAC was 0.80.",
+      "line": 6
+    }
+  ],
+  "confidence": "HIGH",
+  "notes": "Policyholder BAC 0.80 does not meet Article 9.4 (> 0.80). Collision coverage applies.",
+  "requires_review": false
+}
