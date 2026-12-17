@@ -1,10 +1,13 @@
 package io.github.samangharagozlou.claimcoverage;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Function;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
@@ -14,123 +17,156 @@ import static io.github.samangharagozlou.claimcoverage.CoverageRules.*;
 import static io.github.samangharagozlou.claimcoverage.DocumentStore.Document;
 
 final class DocumentParser {
-    private static final String ARTICLE = "Article (?<article>\\w[\\w.]*) *- *";
-    private static final String NUMBER = "(?<level>\\d+(?:\\.\\d+)?)";
-    private static final String OBSERVATION = "Police observation: The ";
-    private static final String BAC = "['’]s BAC was " + NUMBER + "\\.?";
+    static final String DECIMAL = "\\d+(?:[.,]\\d+)?";
+    static final String UNIT = "(?:‰|%|g/l|mg/l|per mille|promille)";
+    private static final String REFERENCE = "Policy (?:number|no\\.?|reference|id|#): ?(.*)";
+    private static final List<DateTimeFormatter> DATES =
+            List.of("uuuu-MM-dd", "d MMMM uuuu", "d MMM uuuu", "MMMM d uuuu", "MMM d uuuu")
+                    .stream().map(p -> new DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern(p)
+                            .toFormatter(Locale.ENGLISH).withResolverStyle(ResolverStyle.STRICT)).toList();
 
     Policy policy(Document document) {
         Lines lines = new Lines(document);
-        String reference = lines.reference();
-        Period period = lines.read("coverage period", "Coverage period: (\\S+) to (\\S+)",
-                m -> new Period(LocalDate.parse(m.group(1)), LocalDate.parse(m.group(2))));
-        Money deductible = lines.read("deductible", "Deductible: EUR (\\d+(?:\\.\\d{1,2})?)",
-                m -> new Money(new BigDecimal(m.group(1)).setScale(2), "EUR"));
-        String grant = lines.read("collision grant",
-                ARTICLE + "Collision damage to the insured vehicle is covered\\.?", DocumentParser::article);
-        BacExclusion exclusion = lines.read("policyholder BAC exclusion",
-                ARTICLE + "Excluded if the policyholder was driving with BAC (?<operator>>=|>) " + NUMBER + "\\.?",
-                m -> new BacExclusion(article(m), m.group("operator"), new BigDecimal(m.group("level"))));
-        return new Policy(reference, period, deductible, grant, exclusion, lines.evidence, lines.finish());
+        String reference = lines.read("policy number", REFERENCE, m -> m.group(1));
+        return new PolicyParser().parse(lines, reference);
     }
 
     Claim claim(Document document) {
         Lines lines = new Lines(document);
-        String reference = lines.reference();
-        LocalDate date = lines.read("incident date", "Incident date: (\\S+)", m -> LocalDate.parse(m.group(1)));
-        IncidentType type = lines.fact("incident type", "Incident type: Collision",
-                IncidentType.COLLISION, IncidentType.UNKNOWN);
-        DamagedProperty damage = lines.fact("damage", "Damage: Insured vehicle",
-                DamagedProperty.INSURED_VEHICLE, DamagedProperty.UNKNOWN);
-        Driver driver = lines.fact("policyholder as driver", "Driver: Policyholder",
-                Driver.POLICYHOLDER, Driver.UNKNOWN);
-        // Third-party observations cannot establish the policyholder's measurement.
-        lines.acceptThirdPartyObservations();
-        BigDecimal bac = lines.read("policyholder BAC", OBSERVATION + "policyholder" + BAC,
-                m -> new BigDecimal(m.group("level")));
-        return new Claim(reference, date, type, damage, driver, bac, lines.evidence, lines.finish());
+        String reference = lines.read("policy number", REFERENCE, m -> m.group(1));
+        LocalDate incident = lines.read("incident date",
+                "(?:incident date|date of (?:the )?(?:incident|accident|loss)|accident date|loss date): (.+)",
+                m -> date(m.group(1)));
+        return new ClaimParser().parse(lines, reference, incident);
     }
 
-    private static String article(MatchResult match) {
-        return "Article " + match.group("article");
+    static LocalDate date(String input) {
+        String text = input.replace(",", "").replaceAll("(?i)(\\d)(?:st|nd|rd|th)\\b", "$1");
+        for (var format : DATES) {
+            try {
+                return LocalDate.parse(text, format);
+            } catch (DateTimeParseException ignored) {
+                // Try the next supported calendar format.
+            }
+        }
+        throw new DateTimeParseException("Invalid calendar date", input, 0);
     }
 
-    private static final class Lines {
+    static Pattern pattern(String expression) {
+        return Pattern.compile(expression, Pattern.CASE_INSENSITIVE);
+    }
+
+    // A heading or an unrelated product must not hide a qualification on cover.
+    private static final Pattern CONDITION = pattern("\\b(?:exclu\\w*|exception\\w*|except|unless|only|limit\\w*|"
+            + "restrict\\w*|condition\\w*|subject to|void\\w*|invalid\\w*|suspend\\w*|cancel\\w*|require\\w*|"
+            + "must|without|ineligible|prohibit\\w*|denied|if|not|unavailable|waiv\\w*|deductible|excess)\\b");
+
+    static boolean hasCondition(String text) {
+        return CONDITION.matcher(text).find();
+    }
+
+    // One logical passage can span several physical lines. Quotes never come from the normalized text.
+    record Passage(String text, int start, int end) {}
+
+    static final class Lines {
+        private static final Pattern SECTION = pattern("(?:\\d+\\.? )?(?:coverages?(?: [a-z]+)?|covered risks|exclusions?|"
+                + "special conditions?|policy details|claim details|incident details|general information):?");
+        private static final Pattern LABEL = pattern("[\\p{L} .()/#-]{1,60}:.*");
+        private static final Pattern ITEM = pattern("(?:[-*•] |(?:article |art\\. )?\\d+(?:\\.\\d+)*(?:[.): -]|$)|article ).*");
+        private static final Pattern ADMIN = pattern("(?:(?:insured |policyholder(?:'s)? |claimant )?"
+                + "(?:name|address|postal code|phone|email|telephone|date of birth)|policyholder|insured|claimant|"
+                + "policy holder|coverage (?:type|level)|(?:annual|monthly) premium|"
+                + "claim (?:number|id|reference)|vehicle(?: registration| details)?|license plate|registration number|"
+                + "insurer|contact|time of incident|report date|date reported|premium|broker|branch|"
+                + "document reference|billing reference|office|(?:insurer )?file (?:number|code)|administrative reference|"
+                + "processing cent(?:re|er)):.*");
+        private static final Pattern TITLE = pattern("(?:(?:motor|car|auto|vehicle) )?(?:insurance )?"
+                + "(?:policy(?: document| schedule)?|claim(?: report| form)?|accident report)");
         private final Document document;
         private final String[] originals;
-        private final String[] remaining;
-        private final List<Evidence> evidence = new ArrayList<>();
-        private final List<String> issues = new ArrayList<>();
+        private final String[] normalized;
+        final List<Evidence> evidence = new ArrayList<>();
+        final List<String> issues = new ArrayList<>();
 
         Lines(Document document) {
             this.document = document;
             originals = document.text().split("\\R");
-            remaining = new String[originals.length];
+            normalized = new String[originals.length];
             for (int i = 0; i < originals.length; i++) {
-                remaining[i] = originals[i].replaceAll("\\h+", " ").strip()
-                        .replaceAll(" ?: ?", ": ").replaceAll(" ?(>=|>) ?", " $1 ");
+                normalized[i] = originals[i].replaceAll("\\h+", " ").strip()
+                        .replace('’', '\'').replace('–', '-').replace('—', '-')
+                        .replaceAll("(?<!\\d) ?: ?", ": ").replaceAll(" ?(>=|>) ?", " $1 ").strip();
             }
         }
 
-        String reference() {
-            // Count every labelled line, including blank or malformed alternatives.
-            return read("policy number", "Policy number: ?(.*)", m -> m.group(1));
-        }
-
-        <T> T fact(String field, String expression, T recognized, T unknown) {
-            T value = read(field, expression, m -> recognized);
-            return value == null ? unknown : value;
-        }
-
-        void acceptThirdPartyObservations() {
-            Pattern thirdParty = Pattern.compile(OBSERVATION + "third party" + BAC, Pattern.CASE_INSENSITIVE);
-            for (int i = 0; i < remaining.length; i++) {
-                if (thirdParty.matcher(remaining[i]).matches()) {
-                    cite(i, "third-party BAC");
-                }
-            }
-        }
-
-        // Match a whole line before extracting a value. Never silently choose between duplicates.
         <T> T read(String field, String expression, Function<MatchResult, T> extract) {
-            Pattern pattern = Pattern.compile(expression, Pattern.CASE_INSENSITIVE);
+            Pattern regex = pattern(expression);
             int matches = 0;
             T value = null;
-            for (int i = 0; i < remaining.length; i++) {
-                var match = pattern.matcher(remaining[i]);
-                if (!match.matches()) {
-                    continue;
-                }
+            for (int i = 0; i < normalized.length; i++) {
+                var match = regex.matcher(normalized[i]);
+                if (!match.matches()) continue;
                 matches++;
-                cite(i, match.namedGroups().containsKey("article") ? article(match) : field);
+                cite(new Passage(normalized[i], i, i), field);
+                normalized[i] = "";
                 try {
                     value = extract.apply(match);
-                } catch (DateTimeParseException invalidDate) {
+                } catch (DateTimeParseException invalid) {
                     issues.add("invalid " + field);
                 }
             }
-            if (matches == 0) {
-                issues.add("missing " + field);
-            } else if (matches > 1) {
+            if (matches == 0) issues.add("missing " + field);
+            if (matches > 1) {
                 issues.add("duplicate or conflicting " + field);
                 return null;
             }
             return value;
         }
 
-        private void cite(int index, String field) {
-            evidence.add(new Evidence(document.id(), document.source(), field, originals[index], index + 1));
-            remaining[index] = "";
+        List<Passage> passages() {
+            var result = new ArrayList<Passage>();
+            for (int i = 0; i < normalized.length; i++) {
+                String line = normalized[i];
+                if (line.isBlank() || TITLE.matcher(line).matches()) continue;
+                if (ADMIN.matcher(line).matches()) {
+                    boolean planField = document.source() == Source.POLICY
+                            && line.matches("(?i)(?:coverage (?:type|level)|(?:(?:annual|monthly) )?premium):.*");
+                    if (!planField || !hasCondition(line)) continue;
+                }
+                if (i == 0 && line.matches("(?i)[\\p{L} &-]*\\b(?:policy|claim|insurance)\\b[\\p{L} &-]*")
+                        && !hasCondition(line) && !line.matches("(?i).*cover.*")) continue;
+                int start = i;
+                if (!SECTION.matcher(line).matches()) {
+                    StringBuilder text = new StringBuilder(line);
+                    while (i + 1 < normalized.length && continues(normalized[i], normalized[i + 1])) {
+                        text.append(' ').append(normalized[++i]);
+                    }
+                    line = text.toString().strip().replaceAll(" +", " ");
+                }
+                result.add(new Passage(line, start, i));
+            }
+            return result;
         }
 
-        List<String> finish() {
-            for (int i = 0; i < remaining.length; i++) {
-                if (!remaining[i].isBlank()) {
-                    issues.add("unsupported " + document.source() + " line " + (i + 1));
-                    cite(i, "unrecognized");
-                }
+        private boolean continues(String previous, String next) {
+            if (previous.matches("(?i).*(?:>|>=|above|exceeding|at|was|of|bac)")
+                    && next.matches(DECIMAL + " *" + UNIT + "?.*")) return true;
+            if (next.isBlank() || LABEL.matcher(next).matches() || SECTION.matcher(next).matches()
+                    || TITLE.matcher(next).matches() || ITEM.matcher(next).matches()) return false;
+            if (previous.endsWith(".") || previous.endsWith("!") || previous.endsWith("?")) return false;
+            return !LABEL.matcher(previous).matches() || previous.endsWith(":")
+                    || previous.matches("(?i)(?:article |description|narrative|details|report|police|statement).*");
+        }
+
+        void cite(Passage passage, String field) {
+            for (int i = passage.start(); i <= passage.end(); i++) {
+                evidence.add(new Evidence(document.id(), document.source(), field, originals[i], i + 1));
             }
-            return List.copyOf(issues);
+        }
+
+        void unsupported(Passage passage) {
+            issues.add("unsupported " + document.source() + " line " + (passage.start() + 1));
+            cite(passage, "unrecognized");
         }
     }
 }

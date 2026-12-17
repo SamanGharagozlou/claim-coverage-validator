@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -16,9 +18,26 @@ final class CoverageRules {
     enum IncidentType { COLLISION, OTHER, UNKNOWN }
     enum DamagedProperty { INSURED_VEHICLE, OTHER, UNKNOWN }
     enum Driver { POLICYHOLDER, THIRD_PARTY, UNKNOWN }
+    enum Subject { POLICYHOLDER, DRIVER, THIRD_PARTY, SUMMARY, UNSPECIFIED }
+    enum Rule { INTENT, COMPETITION, CLOSED_COMPETITION, ALL_TRACK, PERMIT_RECREATIONAL,
+        DRUGS, IMPAIRMENT, COMMERCIAL, HIRE, BELONGINGS }
+    enum Fact {
+        THIRD_PARTY, NO_THIRD_PARTY, IDENTIFIED, UNIDENTIFIED, INSURED, UNINSURED,
+        STATIONARY, MOVING, REAR_ENDED, ADMISSION, NO_FAULT, AT_FAULT,
+        TRACK, CIRCUIT, CLOSED_CIRCUIT, COMPETITIVE, NONCOMPETITIVE, UNTIMED, PAID_USE,
+        INTENTIONAL, ACCIDENTAL, COMMERCIAL, PRIVATE, ENDORSED, NO_ENDORSEMENT,
+        IMPAIRED, NO_ALCOHOL, DRUGS, NO_DRUGS, BAC_UNKNOWN, FIRST_PERSON_DRIVER, BELONGINGS,
+        TESTED_HOLDER, NON_DRIVER, POSITIVE_DRUG_SCREEN, SINGLE_VEHICLE
+    }
 
     record Period(LocalDate start, LocalDate end) {}
-    record BacExclusion(String clause, String operator, BigDecimal threshold) {
+    record Waiver(String clause, boolean requiresIdentification, boolean requiresInsurance) {}
+    record Reading(Subject subject, BigDecimal value, String unit, String time) {}
+    record BacExclusion(String clause, String operator, BigDecimal threshold, String unit, boolean policyholderOnly) {
+        BacExclusion(String clause, String operator, BigDecimal threshold) {
+            this(clause, operator, threshold, "", true);
+        }
+
         boolean supported() {
             return clause != null && !clause.isBlank() && threshold != null
                     && (">".equals(operator) || ">=".equals(operator));
@@ -26,17 +45,43 @@ final class CoverageRules {
     }
 
     record Policy(String reference, Period period, Money deductible, String grant, BacExclusion exclusion,
-                  List<Evidence> evidence, List<String> issues) {
+                  Map<Rule, String> clauses, Waiver waiver, List<Evidence> evidence, List<String> issues) {
         Policy {
             reference = usableReference(reference);
+            clauses = Map.copyOf(clauses);
+            evidence = List.copyOf(evidence);
+            issues = List.copyOf(issues);
+        }
+
+        // A caller supplying a single BAC clause expects a complete threshold rule.
+        Policy(String reference, Period period, Money deductible, String grant, BacExclusion exclusion,
+               List<Evidence> evidence, List<String> issues) {
+            this(reference, period, deductible, grant, exclusion, Map.of(), null, evidence,
+                    exclusion == null ? Stream.concat(issues.stream(), Stream.of("missing policyholder BAC exclusion")).toList()
+                            : issues);
         }
     }
 
     record Claim(String reference, LocalDate incidentDate, IncidentType incidentType,
-                 DamagedProperty damagedProperty, Driver driver, BigDecimal policyholderBac,
-                 List<Evidence> evidence, List<String> issues) {
+                 DamagedProperty damagedProperty, Driver driver, List<Reading> readings,
+                 Set<Fact> facts, List<Evidence> evidence, List<String> issues) {
         Claim {
             reference = usableReference(reference);
+            readings = List.copyOf(readings);
+            facts = Set.copyOf(facts);
+            evidence = List.copyOf(evidence);
+            issues = List.copyOf(issues);
+        }
+
+        Claim(String reference, LocalDate date, IncidentType type, DamagedProperty damage, Driver driver,
+              BigDecimal bac, List<Evidence> evidence, List<String> issues) {
+            this(reference, date, type, damage, driver,
+                    bac == null ? List.of() : List.of(new Reading(Subject.POLICYHOLDER, bac, "", "")),
+                    bac == null ? Set.of(Fact.BAC_UNKNOWN) : Set.of(), evidence, issues);
+        }
+
+        boolean has(Fact fact) {
+            return facts.contains(fact);
         }
     }
 
@@ -54,74 +99,35 @@ final class CoverageRules {
                 && !policy.reference().equals(claim.reference());
     }
 
-    private static void checkPolicy(Policy policy, List<String> issues) {
-        if (policy.reference() == null) {
-            issues.add("the policy document (provide one valid policy number)");
-        }
+    private static List<String> prerequisites(Policy policy, Claim claim) {
+        var issues = new ArrayList<String>();
+        if (policy.reference() == null) issues.add("the policy document (provide one valid policy number)");
+        if (claim.reference() == null) issues.add("the claim document (provide one valid policy number)");
+        if (referencesConflict(policy, claim)) issues.add("the policy numbers (select matching documents)");
+        issues.addAll(policy.issues());
+        issues.addAll(claim.issues());
+
         Period period = policy.period();
-        boolean completePeriod = period != null && period.start() != null && period.end() != null;
-        if (completePeriod && period.start().isAfter(period.end())) {
+        if (period == null || period.start() == null || period.end() == null) {
+            issues.add("coverage period");
+        } else if (period.start().isAfter(period.end())) {
             issues.add("reversed coverage period");
         }
-        if (policy.grant() != null && policy.exclusion() != null && policy.grant().equals(policy.exclusion().clause())) {
-            issues.add("duplicate article number");
-        }
-        // Preserve specific extraction errors instead of listing the same fields as missing.
-        if (!policy.issues().isEmpty()) {
-            issues.addAll(policy.issues());
-            return;
-        }
-        if (!completePeriod) {
-            issues.add("coverage period");
-        }
-        if (policy.grant() == null || policy.grant().isBlank()) {
-            issues.add("collision grant");
-        }
-        if (policy.deductible() == null) {
-            issues.add("deductible");
-        }
-        if (policy.exclusion() == null || !policy.exclusion().supported()) {
-            issues.add("policyholder BAC exclusion");
-        }
-    }
-
-    private static void checkClaim(Claim claim, List<String> issues) {
-        if (claim.reference() == null) {
-            issues.add("the claim document (provide one valid policy number)");
-        }
-        if (!claim.issues().isEmpty()) {
-            issues.addAll(claim.issues());
-            return;
-        }
-        if (claim.incidentDate() == null) {
-            issues.add("incident date");
-        }
-        if (claim.incidentType() != IncidentType.COLLISION) {
-            issues.add("whether the incident was a collision");
-        }
-        if (claim.damagedProperty() != DamagedProperty.INSURED_VEHICLE) {
-            issues.add("whether the insured vehicle was damaged");
-        }
-        if (claim.driver() != Driver.POLICYHOLDER) {
-            issues.add("whether the policyholder was driving");
-        }
-        if (claim.policyholderBac() == null) {
-            issues.add("missing policyholder BAC");
-        }
+        if (policy.grant() == null || policy.grant().isBlank()) issues.add("collision grant");
+        if (policy.deductible() == null) issues.add("deductible");
+        if (policy.exclusion() != null && !policy.exclusion().supported()) issues.add("BAC exclusion");
+        if (claim.incidentDate() == null) issues.add("incident date");
+        if (claim.incidentType() != IncidentType.COLLISION) issues.add("whether the incident was a collision");
+        if (claim.damagedProperty() != DamagedProperty.INSURED_VEHICLE) issues.add("damage to the insured vehicle");
+        return issues;
     }
 
     Assessment assess(Policy policy, Claim claim) {
         var evidence = Stream.concat(policy.evidence().stream(), claim.evidence().stream()).toList();
-        var issues = new ArrayList<String>();
-        checkPolicy(policy, issues);
-        checkClaim(claim, issues);
-        if (referencesConflict(policy, claim)) {
-            issues.add("the policy numbers (select matching documents)");
-        }
-        BacExclusion exclusion = policy.exclusion();
+        List<String> issues = prerequisites(policy, claim);
         if (!issues.isEmpty()) {
-            var candidates = exclusion == null ? List.<Exclusion>of()
-                    : List.of(new Exclusion(exclusion.clause(), Status.UNRESOLVED));
+            var candidates = policy.exclusion() == null ? List.<Exclusion>of()
+                    : List.of(new Exclusion(policy.exclusion().clause(), Status.UNRESOLVED));
             return new Assessment(UNCERTAIN, policy.grant(), candidates, null, evidence, Confidence.LOW,
                     "Review required. Verify " + String.join(", ", issues) + ".", true);
         }
@@ -132,21 +138,31 @@ final class CoverageRules {
                     "Incident date falls outside the inclusive coverage period.", false);
         }
 
-        int comparison = claim.policyholderBac().compareTo(exclusion.threshold());
-        boolean excluded = switch (exclusion.operator()) {
-            case ">" -> comparison > 0;
-            case ">=" -> comparison >= 0;
-            default -> throw new IllegalStateException("Unsupported parsed operator");
-        };
-        String condition = "Policyholder BAC " + claim.policyholderBac()
-                + (excluded ? " meets " : " does not meet ") + exclusion.clause()
-                + " (" + exclusion.operator() + " " + exclusion.threshold() + ").";
-        if (excluded) {
-            return new Assessment(NOT_COVERED, policy.grant(),
-                    List.of(new Exclusion(exclusion.clause(), Status.APPLIED)), null, evidence,
-                    Confidence.HIGH, condition + " Collision coverage is excluded.", false);
+        var evaluation = ExclusionRules.evaluate(policy, claim);
+        if (evaluation.applied()) {
+            return new Assessment(NOT_COVERED, policy.grant(), evaluation.exclusions(), null, evidence,
+                    Confidence.HIGH, evaluation.notes() + "Collision coverage is excluded.", false);
         }
-        return new Assessment(COVERED, policy.grant(), List.of(), policy.deductible(), evidence,
-                Confidence.HIGH, condition + " Collision coverage applies.", false);
+        if (!evaluation.exclusions().isEmpty()) {
+            return new Assessment(UNCERTAIN, policy.grant(), evaluation.exclusions(), null, evidence,
+                    Confidence.LOW, evaluation.notes() + "Review required.", true);
+        }
+
+        // The belongings clause has component scope. A claim-wide exclusion above overrides both items.
+        boolean mixed = claim.has(Fact.BELONGINGS);
+        String belongings = policy.clauses().get(Rule.BELONGINGS);
+        if (mixed && belongings == null) {
+            return new Assessment(UNCERTAIN, policy.grant(), List.of(), null, evidence, Confidence.LOW,
+                    evaluation.notes() + "Verify coverage of the separately claimed personal belongings.", true);
+        }
+        var exclusions = mixed ? List.of(new Exclusion(belongings, Status.APPLIED)) : List.<Exclusion>of();
+        String coverage = mixed
+                ? policy.grant() + " covers vehicle collision damage. " + belongings
+                    + " excludes personal belongings. The deductible applies only to the vehicle."
+                : "Collision coverage applies.";
+        var amount = DeductibleRules.evaluate(policy, claim);
+        boolean review = amount.money() == null;
+        return new Assessment(mixed ? PARTIAL : COVERED, policy.grant(), exclusions, amount.money(), evidence,
+                review ? Confidence.LOW : Confidence.HIGH, evaluation.notes() + coverage + amount.note(), review);
     }
 }

@@ -1,0 +1,381 @@
+package io.github.samangharagozlou.claimcoverage;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import static io.github.samangharagozlou.claimcoverage.CoverageRules.*;
+import static io.github.samangharagozlou.claimcoverage.CoverageRules.Fact.*;
+import static io.github.samangharagozlou.claimcoverage.DocumentParser.*;
+
+final class ClaimParser {
+    private static final String OTHER = "(?:third[- ]party(?: driver)?|other (?:driver|party|motorist))";
+    private static final String OWN = "(?:(?:my|our|insured|policyholder's) (?:vehicle|car)|the insured vehicle)";
+    private static final Pattern MEASUREMENT = pattern("\\b(?:bac|blood alcohol (?:level|concentration|content)"
+            + "(?: \\(bac\\))?)(?: (?:reading|level))? *(?:(?:was|of|at|is|measured at|recorded at|:|=) *)?"
+            + "(" + DECIMAL + ") *(" + UNIT + ")?(?![\\d\\p{L}]|[.,]\\d)");
+    private static final Pattern TIME = pattern("\\b(?:[01]?\\d|2[0-3]):[0-5]\\d\\b");
+    private static final Pattern SCREEN = pattern("^(alcohol|drug)\\b([^:]{0,40}): *(.*)");
+    private static final Pattern FIELD = pattern("^(?:description(?: of (?:incident|accident|the incident))?|"
+            + "narrative|accident description|incident description|statement|police (?:report|observation|summary|findings)|"
+            + "summary|details|circumstances|additional information|observations): *");
+    private final Set<Fact> facts = EnumSet.noneOf(Fact.class);
+    private final List<Reading> readings = new ArrayList<>();
+    private IncidentType type = IncidentType.UNKNOWN;
+    private DamagedProperty damage = DamagedProperty.UNKNOWN;
+    private Driver driver = Driver.UNKNOWN;
+    private boolean driverField;
+    private boolean typeField;
+    private boolean damageField;
+
+    Claim parse(Lines lines, String reference, LocalDate incident) {
+        for (Passage p : lines.passages()) read(lines, p);
+        return new Claim(reference, incident, type, damage, driver, readings, facts, lines.evidence, lines.issues);
+    }
+
+    private void read(Lines lines, Passage p) {
+        String text = p.text().toLowerCase(Locale.ROOT).replaceFirst("^[-*•] ", "").replaceFirst("[.;]$", "");
+        if (text.matches("claim details|incident details|general information|police report|description|narrative")) return;
+        var screen = SCREEN.matcher(text);
+        if (text.matches("police report: (?:yes|no|filed|available|not filed|none)\\b.*")
+                && !text.matches(".*\\b(?:bac|alcohol|drug|drugs|collision|driver|fault|impairment)\\b.*")) return;
+        if (text.startsWith("incident type:") || text.startsWith("type of incident:")) {
+            if (typeField) lines.issues.add("duplicate or conflicting incident type");
+            typeField = true;
+            if (text.matches(".*: (?:rear[- ]end |single[- ]vehicle |motor vehicle )?collision")) {
+                type = IncidentType.COLLISION;
+                if (text.contains("single")) {
+                    facts.add(SINGLE_VEHICLE);
+                    facts.add(NO_THIRD_PARTY);
+                }
+                lines.cite(p, "incident type");
+                return;
+            }
+        } else if (text.startsWith("driver:")) {
+            if (driverField) lines.issues.add("duplicate or conflicting driver");
+            driverField = true;
+            if (text.matches("driver: (?:the )?policyholder")) {
+                driver = Driver.POLICYHOLDER;
+                lines.cite(p, "policyholder as driver");
+                return;
+            }
+            driver = Driver.THIRD_PARTY;
+        } else if (text.matches("estimated damage: .*\\b(?:bumper|fender|door|hood|panel|bodywork|axle|suspension|"
+                + "engine|wheel|windscreen|windshield|trunk|rear|front)\\b.*")
+                && !text.matches(".*\\b(?:third|other|another|injury|liability|belongings|no|not|none)\\b.*")) {
+            damage = DamagedProperty.INSURED_VEHICLE;
+            lines.cite(p, "vehicle damage estimate");
+            return;
+        } else if (text.matches("(?:damage|damage claimed|losses claimed|claimed losses|claim for|damage description):.*")) {
+            if (damageField) lines.issues.add("duplicate or conflicting damage");
+            damageField = true;
+            String value = text.substring(text.indexOf(':') + 1).strip();
+            if (value.matches("(?:damage to )?(?:the )?" + OWN + " (?:and|\\+) personal (?:belongings|effects|items)")) {
+                facts.add(BELONGINGS);
+            } else if (!value.matches("(?:(?:front|rear|left|right) )?(?:(?:bumper|door|bodywork|damage|end damage) "
+                    + "(?:of|to) )?(?:the )?" + OWN + "(?: damage)?")) {
+                lines.unsupported(p);
+                return;
+            }
+            damage = DamagedProperty.INSURED_VEHICLE;
+            lines.cite(p, "damage");
+            return;
+        } else if (text.matches("third[- ]party (?:insured|identified): (?:yes|no|unknown|unconfirmed)")) {
+            facts.add(THIRD_PARTY);
+            boolean insurance = text.contains("insured:");
+            if (text.endsWith("yes")) facts.add(insurance ? INSURED : IDENTIFIED);
+            if (text.endsWith("no")) facts.add(insurance ? UNINSURED : UNIDENTIFIED);
+            lines.cite(p, insurance ? "third-party insurance" : "third-party identification");
+            return;
+        } else if (text.matches("third[- ]party: (?:none|no|not involved|n/a)(?: involved)?")) {
+            facts.add(NO_THIRD_PARTY);
+            lines.cite(p, "third-party involvement");
+            return;
+        } else if (text.matches("third[- ]party(?: name)?: .+")) {
+            facts.add(THIRD_PARTY);
+            String party = text.substring(text.indexOf(':') + 1).strip();
+            String identity = party.split(",", 2)[0].strip();
+            if (party.matches(".*\\b(?:unidentified|not identified)\\b.*")) facts.add(UNIDENTIFIED);
+            else if (party.matches(".*\\bidentified\\b.*")
+                    || identity.matches("[\\p{L}'-]+(?: [\\p{L}'-]+)+")
+                    && !identity.matches(".*\\b(?:unknown|anonymous|driver|motorist|insurance|insured|uninsured|not|none)\\b.*")) {
+                facts.add(IDENTIFIED);
+            }
+            if (party.matches(".*\\b(?:uninsured|not insured)\\b.*")) facts.add(UNINSURED);
+            else if (party.matches(".*\\binsured(?: (?:by|with) .+)?")
+                    && !party.matches(".*\\b(?:unknown|pending|possibly|unconfirmed|unclear|unverified|maybe)\\b.*")) {
+                facts.add(INSURED);
+            }
+            lines.cite(p, "third-party identification");
+            return;
+        } else {
+            int before = readings.size();
+            boolean recognized = false;
+            boolean summary = text.matches("(?:(?:police )?summary|police report):.*") || screen.matches();
+            if (screen.matches()) {
+                boolean drug = screen.group(1).equals("drug");
+                String outcome = screen.group(3);
+                text = (screen.group(2) + " " + outcome).strip();
+                if (subject(screen.group(2), true) == Subject.THIRD_PARTY) {
+                    recognized = true;
+                } else if (outcome.matches("(?:no|none|negative|not detected)\\b.*")) {
+                    facts.add(drug ? NO_DRUGS : NO_ALCOHOL);
+                    recognized = true;
+                } else if (outcome.matches(".*\\bpositive\\b.*") && (drug || !MEASUREMENT.matcher(text).find())) {
+                    facts.add(drug ? POSITIVE_DRUG_SCREEN : BAC_UNKNOWN);
+                    recognized = true;
+                }
+            }
+            for (String statement : FIELD.matcher(text).replaceFirst("").split("(?<=[.!?;]) +|"
+                    + "(?:, | (?:and|but|while) )(?=(?:i |my bac|the (?:policyholder|driver|other driver|third party) ))")) {
+                recognized |= sentence(statement, summary, lines);
+            }
+            if (recognized) {
+                String field = "incident facts";
+                if (readings.size() == before + 1) {
+                    field = switch (readings.getLast().subject()) {
+                        case THIRD_PARTY -> "third-party BAC";
+                        case POLICYHOLDER -> "policyholder BAC";
+                        case DRIVER -> "driver BAC";
+                        case SUMMARY -> "BAC summary";
+                        case UNSPECIFIED -> "unattributed BAC";
+                    };
+                }
+                lines.cite(p, field);
+                return;
+            }
+            if (text.matches("(?:location|weather|road conditions): .+|"
+                    + "(?:police report|witnesses): (?:none|no|unknown|not filed|n/a)")) return;
+        }
+        lines.unsupported(p);
+    }
+
+    private boolean sentence(String s, boolean summary, Lines lines) {
+        boolean recognized = false;
+        if (s.matches(".*\\b(?:passenger(?: seat)?|not (?:the )?driver|not driving|did not drive|"
+                + "(?:another person|someone else|partner|friend|colleague|spouse) was driving)\\b.*")) {
+            facts.add(NON_DRIVER);
+            recognized = true;
+        }
+        boolean firstPerson = s.matches(".*\\bi (?:was driving|drove|collided|struck|hit)\\b.*");
+        if (firstPerson || s.matches(".*\\bpolicyholder was driving\\b.*")) {
+            if (driver == Driver.THIRD_PARTY) lines.issues.add("conflicting driver identity");
+            if (firstPerson) facts.add(FIRST_PERSON_DRIVER);
+            driver = Driver.POLICYHOLDER;
+            recognized = true;
+        }
+        if (s.matches(".*\\b(?:no collision|did not (?:hit|collide|strike)|no damage|undamaged|not damaged)\\b.*")) {
+            lines.issues.add("verify the reported collision and vehicle damage");
+            return true;
+        }
+        if (s.matches(".*\\b(?:collision|collided with|crashed into|was hit by|struck (?:a|the)|"
+                + "hit (?:a|the) (?:barrier|wall|tree|pole)|rear[- ]ended|hit from behind|struck from behind)\\b.*")) {
+            type = IncidentType.COLLISION;
+            recognized = true;
+        }
+        if (s.matches(".*\\b(?:" + OWN + " (?:was |is |has |sustained |suffered |had )?(?:\\w+ ){0,3}damage[d]?"
+                + "|damage to " + OWN + "|my (?:front|rear) bumper (?:was )?damaged)\\b.*")) {
+            damage = DamagedProperty.INSURED_VEHICLE;
+            recognized = true;
+        }
+        if (s.matches(".*\\b(?:claim|claiming|claimed|request|requesting|seeking)\\b.*"
+                + "\\b(?:belongings|personal effects|liability|injury|injuries|rental|contents|luggage)\\b.*")) {
+            lines.issues.add("verify the additional loss requested");
+            recognized = true;
+        }
+
+        recognized |= fault(s);
+        boolean otherActor = s.matches("^(?:the )?(?:" + OTHER + "|passenger|another driver)\\b.*");
+        if (otherActor) {
+            recognized = true;
+        } else {
+            recognized |= event(s);
+            recognized |= use(s);
+        }
+        recognized |= alcohol(s, summary);
+        if (s.matches(".*\\b(?:allegedly|possibly|suspected|disputed|uncertain|may have|might have)\\b.*")) {
+            lines.issues.add("verify tentative incident evidence");
+        }
+        return recognized;
+    }
+
+    private boolean fault(String s) {
+        boolean matched = false;
+        if (s.matches(".*\\b(?:no (?:other vehicle|third[- ]party) (?:was )?involved|single[- ]vehicle (?:collision|accident))\\b.*")) {
+            facts.add(NO_THIRD_PARTY);
+            if (s.contains("other vehicle") || s.matches(".*single[- ]vehicle.*")) facts.add(SINGLE_VEHICLE);
+            matched = true;
+        }
+        if (s.matches(".*\\b(?:i|we|" + OWN + ") (?:was |were |had been |had come to a )?"
+                + "(?:stationary|stopped|standstill|at a standstill|waiting at a red light)\\b.*")) {
+            facts.add(STATIONARY);
+            matched = true;
+        }
+        if (s.matches(".*\\b(?:i|" + OWN + ") was (?:moving|not stationary)\\b.*")) {
+            facts.add(MOVING);
+            matched = true;
+        }
+        if (s.matches(".*\\b(?:was |were |got |been )(?:rear[- ]ended|(?:hit|struck) from behind)\\b.*"
+                + "|.*\\b(?:hit|struck|crashed into|collided with) (?:the )?(?:rear|back) of (?:the )?" + OWN + "\\b.*"
+                + "|.*\\b(?:another (?:car|vehicle)|" + OTHER + ") rear[- ]ended (?:me|" + OWN + ")\\b.*")) {
+            facts.add(REAR_ENDED);
+            facts.add(THIRD_PARTY);
+            matched = true;
+        }
+        if (s.matches(".*\\b" + OTHER + " (?:has )?(?:admitted|accepted|acknowledged) (?:full )?"
+                + "(?:fault|liability|responsibility)\\b.*")) {
+            facts.add(ADMISSION);
+            facts.add(THIRD_PARTY);
+            matched = true;
+        }
+        if (s.matches(".*\\b(?:i|policyholder|insured) (?:was |is )?(?:not at fault|blameless|without fault)\\b.*")) {
+            facts.add(NO_FAULT);
+            matched = true;
+        }
+        if (s.matches(".*\\b(?:i|policyholder|insured) (?:was at fault|is at fault|admitted fault|"
+                + "accepted liability|caused the accident)\\b.*")) {
+            facts.add(AT_FAULT);
+            matched = true;
+        }
+        if (s.matches(".*\\b" + OTHER + " (?:was |is |has been )?(?:identified|insured|uninsured|unidentified|"
+                + "not (?:insured|identified)|had valid insurance|provided (?:proof of insurance|insurance details))\\b.*")) {
+            facts.add(THIRD_PARTY);
+            if (s.matches(".*\\b(?:not insured|uninsured)\\b.*")) facts.add(UNINSURED);
+            else if (s.matches(".*\\b(?:insured|valid insurance|proof of insurance)\\b.*")) facts.add(INSURED);
+            if (s.matches(".*\\b(?:not identified|unidentified)\\b.*")) facts.add(UNIDENTIFIED);
+            else if (s.matches(".*\\b(?:identified|provided insurance details)\\b.*")) facts.add(IDENTIFIED);
+            matched = true;
+        }
+        return matched;
+    }
+
+    private boolean event(String s) {
+        boolean track = s.matches(".*\\b(?:track[- ]day|track session|circuit session)\\b.*");
+        boolean circuit = s.matches(".*\\b(?:race ?track|circuit|closed track|raceway)\\b.*");
+        if (s.matches(".*\\bclosed (?:track|circuit)\\b.*")) facts.add(CLOSED_CIRCUIT);
+        boolean noncompetitive = s.matches(".*\\b(?:non[- ]?competitive|not (?:competitive|racing)"
+                + "|no racing|no competition|without competition|not (?:(?:participate|participating|involved|competing) in |enter )?"
+                + "(?:a |the )?(?:race|competition|competitive event|(?:speed|time) trial))\\b.*");
+        boolean untimed = s.matches(".*\\b(?:untimed|not timed|no (?:lap )?(?:timing|times)|without timing)\\b.*");
+        boolean competitive = s.matches(".*\\b(?:participated in|participating in|entered|competing in|during|in) "
+                + "(?:an? |the )?(?:race|(?:speed|time) trial|competitive event|competition|racing competition)\\b.*"
+                + "|.*\\b(?:i was racing|the event was competitive)\\b.*");
+        if (track) facts.add(TRACK);
+        if (circuit) facts.add(CIRCUIT);
+        if (noncompetitive) facts.add(NONCOMPETITIVE);
+        if (untimed) facts.add(UNTIMED);
+        if (competitive && !noncompetitive) facts.add(COMPETITIVE);
+        return track || circuit || noncompetitive || untimed || competitive;
+    }
+
+    private boolean use(String s) {
+        boolean matched = false;
+        if (s.matches(".*\\b(?:i|(?:the )?policyholder) (?:intentionally|deliberately) (?:damaged|crashed|hit|caused)\\b.*"
+                + "|.*damage was intentionally caused by the policyholder.*")) {
+            facts.add(INTENTIONAL);
+            matched = true;
+        }
+        if (s.matches(".*\\b(?:accidental|accidentally|not intentional|did not intentionally|unintentional)\\b.*")) {
+            facts.add(ACCIDENTAL);
+            matched = true;
+        }
+        if (s.matches(".*\\b(?:no commercial use|not (?:being )?used (?:for commercial purposes|commercially)"
+                + "|not (?:making|doing) paid deliveries|did not use (?:the |my )?(?:vehicle|car) for commercial purposes"
+                + "|(?:private|personal) (?:use|purposes)|not (?:for )?commercial|non[- ]commercial)\\b.*")) {
+            facts.add(PRIVATE);
+            matched = true;
+        } else if (s.matches(".*\\b(?:commercial use|commercial purposes|paid deliver(?:y|ies)|"
+                + "used commercially|carrying paying passengers|taxi service|for hire|hire or reward)\\b.*")) {
+            facts.add(COMMERCIAL);
+            if (s.matches(".*\\b(?:paid deliver(?:y|ies)|paying passengers|taxi service|for hire|hire or reward)\\b.*")) {
+                facts.add(PAID_USE);
+            }
+            matched = true;
+        }
+        if (s.matches(".*\\b(?:(?:without|no|did not have|did not obtain) (?:a |any )?(?:prior )?written endorsement"
+                + "|written endorsement (?:was )?(?:absent|denied|not (?:granted|obtained)))\\b.*")) {
+            facts.add(NO_ENDORSEMENT);
+            matched = true;
+        } else if (s.matches(".*\\b(?:(?:with|had|held|obtained|granted) (?:a )?prior written endorsement"
+                + "|prior written endorsement (?:was )?(?:in place|granted|obtained|confirmed))\\b.*")) {
+            facts.add(ENDORSED);
+            matched = true;
+        } else if (s.contains("written endorsement")) {
+            // A request alone is neither a grant nor a refusal.
+            matched = true;
+        }
+        return matched;
+    }
+
+    private Subject subject(String prefix, boolean summary) {
+        if (prefix.matches(".*\\b(?:" + OTHER + "|another driver)\\b.*")) return Subject.THIRD_PARTY;
+        if (prefix.matches(".*\\b(?:passenger|witness|unknown|unidentified)\\b.*")) return Subject.UNSPECIFIED;
+        if (prefix.matches(".*\\b(?:my|policyholder|i)\\b.*")) return Subject.POLICYHOLDER;
+        if (prefix.matches(".*\\bdriver\\b.*")) return Subject.DRIVER;
+        if (summary && !prefix.matches(".*\\b(?:person|somebody|someone|rider)\\b.*")) return Subject.SUMMARY;
+        return Subject.UNSPECIFIED;
+    }
+
+    private boolean alcohol(String s, boolean summary) {
+        boolean matched = false;
+        var values = MEASUREMENT.matcher(s);
+        int start = 0;
+        while (values.find()) {
+            String prefix = s.substring(start, values.start());
+            Subject who = subject(prefix, summary);
+            String suffix = s.substring(values.end()).stripLeading();
+            if (suffix.matches("(?:of|for|in|by|on|from) (?:the )?(?:policyholder|driver|" + OTHER
+                    + "|another driver|passenger|witness)\\b.*")) {
+                Subject after = subject(suffix.split("[,;]|\\band\\b", 2)[0], false);
+                who = who == Subject.UNSPECIFIED || who == Subject.SUMMARY || who == after
+                        ? after : Subject.UNSPECIFIED;
+            }
+            if (who == Subject.POLICYHOLDER && s.matches(".*\\b(?:breath(?:alyser|alyzer)?|test|tested|measured)\\b.*")) {
+                facts.add(TESTED_HOLDER);
+            }
+            if (s.matches(".*\\b(?:subject|person|driver) (?:is |was )?unknown\\b.*")) who = Subject.UNSPECIFIED;
+            String unit = values.group(2) == null ? "" : values.group(2).replaceAll("p(?:er mille|romille)", "‰");
+            if (suffix.matches("(?:[a-z]+/\\w+|ppm|percent|mg|g)\\b.*")
+                    || prefix.matches(".*\\b(?:not|no|denied|negative|unconfirmed)\\b.*")) {
+                facts.add(BAC_UNKNOWN);
+            }
+            var time = TIME.matcher(s);
+            String observedAt = time.find() ? time.group() : "";
+            if (time.find() || s.matches(".*\\b(?:yesterday|previously|earlier|later|last night)\\b.*")) {
+                facts.add(BAC_UNKNOWN);
+            }
+            readings.add(new Reading(who, new BigDecimal(values.group(1).replace(',', '.')), unit, observedAt));
+            start = values.end();
+            matched = true;
+        }
+        if (s.matches(".*\\b(?:bac|blood alcohol (?:content|level|concentration))\\b.*") && !matched) {
+            facts.add(BAC_UNKNOWN);
+            matched = true;
+        }
+        if (s.matches(".*\\b(?:" + OTHER + "|passenger|another driver)\\b.*")) return matched;
+        if (s.matches(".*\\b(?:no (?:evidence of )?alcohol|not under the influence of alcohol|negative for alcohol|"
+                + "not (?:drunk|intoxicated)|"
+                + "alcohol (?:test )?(?:was )?negative|sober|did not consume alcohol)\\b.*")) {
+            facts.add(NO_ALCOHOL);
+            matched = true;
+        } else if (s.matches(".*\\b(?:under the influence of alcohol|intoxicated|had been drinking|was drinking|"
+                + "over the alcohol limit|drunk)\\b.*")) {
+            facts.add(IMPAIRED);
+            matched = true;
+        }
+        if (s.matches(".*\\b(?:no (?:alcohol or )?(?:drugs|controlled substances)|negative for (?:alcohol and )?drugs|"
+                + "not (?:under the influence of|impaired by) (?:drugs|controlled substances)|drug test (?:was )?negative)\\b.*")) {
+            facts.add(NO_DRUGS);
+            matched = true;
+        } else if (s.matches(".*\\b(?:under the influence of|impaired by) (?:drugs|controlled substances)\\b.*")) {
+            facts.add(DRUGS);
+            matched = true;
+        }
+        return matched;
+    }
+}

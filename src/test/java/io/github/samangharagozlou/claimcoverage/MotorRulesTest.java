@@ -1,0 +1,381 @@
+package io.github.samangharagozlou.claimcoverage;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static io.github.samangharagozlou.claimcoverage.Assessment.*;
+import static io.github.samangharagozlou.claimcoverage.Assessment.Decision.*;
+import static io.github.samangharagozlou.claimcoverage.Assessment.Source.*;
+import static io.github.samangharagozlou.claimcoverage.CoverageRules.*;
+import static io.github.samangharagozlou.claimcoverage.CoverageRules.Fact.*;
+import static io.github.samangharagozlou.claimcoverage.DocumentStore.Document;
+import static org.junit.jupiter.api.Assertions.*;
+
+class MotorRulesTest {
+    private static final String POLICY_TEXT = """
+            Policy reference: G42
+            Policy period: 29 February 2032 to 31 December 2032
+            Deductible: 1,025.25 EUR
+            Article 2.8 - Collision damage to the insured vehicle is covered.
+            Exclusions:
+            7.1 Intentional damage by the policyholder.
+            7.2 Participation in races or speed trials.
+            7.3 Driving with BAC > 0.4‰ or under the influence of controlled substances.
+            7.4 Commercial use without prior written endorsement.
+            """;
+    private static final String REPORT = """
+            Policy reference: G42
+            Date of accident: 29 February 2032
+            Incident type: Collision
+            Damage: Insured vehicle
+            """;
+    private final DocumentParser parser = new DocumentParser();
+    private final CoverageRules rules = new CoverageRules();
+
+    private Assessment assess(String policy, String claim) {
+        return rules.assess(parser.policy(new Document("p", POLICY, policy)),
+                parser.claim(new Document("c", CLAIM, claim)));
+    }
+
+    private Assessment evaluate(String narrative) {
+        return assess(POLICY_TEXT, REPORT + narrative);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "I deliberately damaged my vehicle. | 7.1",
+            "The policyholder intentionally caused the collision. | 7.1",
+            "I participated in a speed trial. | 7.2",
+            "I was competing in a race. | 7.2",
+            "I was driving under the influence of controlled substances. | 7.3",
+            "The driver was impaired by controlled substances. | 7.3",
+            "The driver's BAC was 0.40000000000000001‰. | 7.3",
+            "I used my car for commercial purposes without prior written endorsement. | 7.4"
+    })
+    void anEstablishedExclusionOverridesTheGrant(String narrative, String article) {
+        var result = evaluate(narrative);
+        assertEquals(NOT_COVERED, result.decision(), result.notes());
+        assertEquals("Article 2.8", result.applicableCoverage());
+        assertEquals(List.of(new Exclusion("Article " + article, Status.APPLIED)), result.applicableExclusions());
+        assertNull(result.deductible());
+        assertFalse(result.requiresReview());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I did not intentionally damage my car.", "I was not participating in a race.",
+            "The driver was not under the influence of drugs.", "No commercial use.",
+            "I made paid deliveries with a prior written endorsement.",
+            "The other driver was under the influence of drugs.", "The other driver intentionally damaged my car.",
+            "The other driver was competing in a race.", "The other driver was making paid deliveries.",
+            "Police report: No alcohol or drugs were involved.", "Police report: None",
+            "The driver had a BAC of 0.40‰.", "Office: West", "Processing centre: South"})
+    void counterexamplesDoNotActivateExclusions(String narrative) {
+        var result = evaluate(narrative);
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertTrue(result.applicableExclusions().isEmpty());
+        assertEquals(new Money(new BigDecimal("1025.25"), "EUR"), result.deductible());
+        assertFalse(result.requiresReview());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I was making paid deliveries.", "I was at a racing circuit.",
+            "Police report: BAC 0.7‰.", "The driver had been drinking.",
+            "The driver's BAC was 0.8%.", "The driver's BAC was 0.9‰ at 10:15. The driver's BAC was 0.9‰ at 11:30.",
+            "The driver's BAC was 0.8‰. No alcohol was involved.",
+            "I was racing. The event was noncompetitive.",
+            "I intentionally damaged my car. The damage was accidental.",
+            "I was making paid deliveries without written endorsement. Prior written endorsement was granted.",
+            "The driver was under the influence of drugs. The drug test was negative.",
+            "The driver was allegedly under the influence of drugs.", "The driver was not tested for alcohol.",
+            "The driver had a BAC of 0.9 mg/dL.", "I was not racing at the circuit.",
+            "The passenger's BAC was 0.8‰.", "The other driver's BAC was 0.9‰. Summary: BAC 0.9‰."})
+    void ambiguousOrContradictoryEvidenceIsNotDecisive(String narrative) {
+        var result = evaluate(narrative);
+        assertEquals(UNCERTAIN, result.decision(), result.notes());
+        assertEquals(Confidence.LOW, result.confidence());
+        assertTrue(result.requiresReview());
+        assertNull(result.deductible());
+        assertTrue(result.applicableExclusions().stream().noneMatch(e -> e.status() == Status.APPLIED));
+    }
+
+    @Test
+    void unrelatedClausesDoNotImposeGlobalRequirements() {
+        String grantOnly = POLICY_TEXT.substring(0, POLICY_TEXT.indexOf("Exclusions"));
+        assertEquals(COVERED, assess(grantOnly, REPORT + "I participated in a race.").decision());
+        var silent = evaluate("");
+        var negative = evaluate("Police report: No alcohol was involved.");
+        assertEquals(COVERED, silent.decision());
+        assertEquals(COVERED, negative.decision());
+        assertNotEquals(silent.notes(), negative.notes());
+        assertFalse(silent.notes().contains("BAC 0"));
+        assertFalse(negative.notes().contains("BAC 0"));
+        assertEquals(NOT_COVERED, assess(POLICY_TEXT, REPORT.replace("29 February", "28 February")).decision());
+    }
+
+    @Test
+    void unhandledMaterialTermOrExceptionRequiresReviewAndCitation() {
+        for (String extra : List.of("Article 9 - Excluded in tunnels.",
+                "Additional restriction: No coverage after sunset.",
+                "7.6 Driving with BAC > 0.2‰ unless a doctor approves.")) {
+            var result = assess(POLICY_TEXT + extra, REPORT);
+            assertEquals(UNCERTAIN, result.decision());
+            assertTrue(result.evidence().contains(new Evidence("p", POLICY, "unrecognized", extra, 10)));
+        }
+    }
+
+    @Test
+    void comparingOneDriversObservationsDoesNotCombineOtherSubjects() {
+        var result = evaluate("The driver's BAC was 0.32‰.\nThe third party's BAC was 1.12‰.");
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertEquals(1, result.evidence().stream().filter(e -> e.field().equals("third-party BAC")).count());
+        assertEquals(1, result.evidence().stream().filter(e -> e.field().equals("driver BAC")).count());
+    }
+
+    @Test
+    void waiverRequiresEachConditionEvenWhenBypassingTheParser() {
+        LocalDate day = LocalDate.of(2031, 4, 1);
+        var standard = new Money(new BigDecimal("99.00"), "EUR");
+        var policy = new Policy("Z", new Period(day, day), standard, "Article 2", null, Map.of(),
+                new Waiver("Article 12", true, true), List.of(), List.of());
+        for (var missing : List.of(IDENTIFIED, INSURED, NO_FAULT)) {
+            var facts = new java.util.HashSet<>(Set.of(IDENTIFIED, INSURED, NO_FAULT));
+            facts.remove(missing);
+            var claim = new Claim("Z", day, IncidentType.COLLISION, DamagedProperty.INSURED_VEHICLE,
+                    Driver.UNKNOWN, List.of(), facts, List.of(), List.of());
+            var result = rules.assess(policy, claim);
+            assertEquals(COVERED, result.decision());
+            assertTrue(result.requiresReview());
+            assertNull(result.deductible());
+        }
+    }
+
+    private static final String SECOND_POLICY = """
+            POLICY NUMBER: G42
+            Insurance Period: FEBRUARY 29, 2032 through December 31, 2032
+            Deductible per claim: EUR 1.025,25
+            Article 11 - Coverages
+            11.1 Liability for damage caused to third parties.
+            11.7 Damage to the insured vehicle resulting from
+                 a collision with another vehicle or object.
+            11.9 Theft of the insured vehicle.
+            Article 12 - Exclusions
+            12.1 Damage caused intentionally by the policyholder.
+            12.2 Damage sustained during participation in races, speed tests, or other competitive events.
+            12.3 Damage occurring while the driver is under the influence of alcohol
+                 (blood alcohol content exceeding 0.4‰) or controlled substances.
+            12.4 Damage occurring while the vehicle is used for commercial purposes
+                 without a written endorsement.
+            Special Conditions:
+            The deductible is waived when the policyholder is not at fault and
+            the responsible third party is identified and insured.
+            """;
+
+    @Test
+    void narrativeAndNumberedSectionsRetainPhysicalLines() {
+        String report = """
+                Policy No: G42
+                Claimant: Arden Mallow
+                Date of Incident: 4th March 2032
+                Location: Lantern Square
+                Description of incident:
+                I was stopped at a red light when another vehicle rear-ended me.
+                My car sustained damage to the rear bumper.
+                The other driver admitted full responsibility.
+                Third party: Finn Linden, insured by Lantern Mutual.
+                Police Report: No evidence of alcohol or drug use.
+                """;
+        var result = assess(SECOND_POLICY.replace("\n", "\r\n"), report);
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertEquals("Article 11.7", result.applicableCoverage());
+        assertEquals(new Money(new BigDecimal("0.00"), "EUR"), result.deductible());
+        assertFalse(result.requiresReview());
+        assertTrue(result.evidence().contains(new Evidence("p", POLICY, "Article 11.7",
+                "     a collision with another vehicle or object.", 7)));
+        assertFalse(result.evidence().stream().anyMatch(e -> e.quote().contains("Arden")));
+        var modified = assess(SECOND_POLICY, report.replace("insured by Lantern Mutual", "uninsured"));
+        assertEquals(new Money(new BigDecimal("1025.25"), "EUR"), modified.deductible());
+    }
+
+    @Test
+    void wrappedAlcoholParentheticalUsesActualThresholdAndSubject() {
+        String report = REPORT + "I was driving home. A police test measured my blood alcohol level at 0.41‰.\n"
+                + "Police report: BAC: 0.410‰.";
+        var result = assess(SECOND_POLICY, report);
+        assertEquals(NOT_COVERED, result.decision(), result.notes());
+        assertEquals(List.of(new Exclusion("Article 12.3", Status.APPLIED)), result.applicableExclusions());
+        var changed = assess(SECOND_POLICY.replace("0.4‰", "0.41‰"), report);
+        assertEquals(COVERED, changed.decision(), changed.notes());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I was not competing in a race.", "The other driver was racing.",
+            "I was not drunk.", "Police report: Negative for alcohol and drugs.",
+            "The policyholder did not intentionally damage the vehicle.",
+            "I used my vehicle for private purposes.", "Insurer file code: Paper-95",
+            "The third party was making paid deliveries without written endorsement."})
+    void negativesAndAdministrativeContextAreNotExclusions(String narrative) {
+        var result = evaluate(narrative);
+        assertEquals(COVERED, result.decision(), result.notes());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I was driving. My BAC was 0.7‰ at 10:10 and my BAC was 0.7‰ at 11:10.",
+            "The driver was tested at 10:10 and 11:10 with BAC 0.7‰ and BAC 0.7‰.",
+            "I was driving. My BAC was 0.08% and my BAC was 0.8‰.",
+            "Police report: The driver's BAC was not 0.84‰.", "The driver's BAC was 0.9‰ yesterday.",
+            "The driver was suspected of racing.", "The driver may have had a BAC of 0.88‰.",
+            "I was driving. The passenger was under the influence of drugs and I was allegedly impaired.",
+            "The driver was drinking but no blood alcohol test was performed."})
+    void weakOrSeparateObservationsRequireFollowUp(String narrative) {
+        var result = evaluate(narrative);
+        assertEquals(UNCERTAIN, result.decision(), result.notes());
+    }
+
+    @Test
+    void explicitPermissionCanSupplementCompetitionClauseWithoutRepeatingReasons() {
+        var event = REPORT + "I struck a barrier during a noncompetitive track day.";
+        var allowed = assess(POLICY_TEXT + "Article 11 - Non-competitive track sessions are permitted.", event);
+        assertEquals(COVERED, allowed.decision());
+        assertEquals(allowed.notes().indexOf("Article 11"), allowed.notes().lastIndexOf("Article 11"));
+        assertEquals(UNCERTAIN, assess(POLICY_TEXT + "Article 11 - Non-competitive track sessions are permitted.\n"
+                + "Article 12 - All track sessions are excluded.", event).decision());
+    }
+
+    @Test
+    void keepDecimalPrecisionAndRejectMalformedCurrency() {
+        assertEquals(new Money(new BigDecimal("22.50"), "EUR"),
+                assess(POLICY_TEXT.replace("1,025.25 EUR", "€ 22,5"), REPORT).deductible());
+        for (String invalid : List.of("123.456 EUR", "EUR 12.33.44", "$99.99", "EUR -95.00", "EUR 1,000,50")) {
+            assertEquals(UNCERTAIN, assess(POLICY_TEXT.replace("1,025.25 EUR", invalid), REPORT).decision(), invalid);
+        }
+    }
+
+    @Test
+    void driverBACDoesNotResolveAnUnquantifiedImpairmentClause() {
+        String text = POLICY_TEXT.replace("with BAC > 0.4‰", "under the influence of alcohol");
+        assertEquals(NOT_COVERED, assess(text, REPORT + "I was driving under the influence of alcohol.").decision());
+        assertEquals(UNCERTAIN, assess(text, REPORT + "The driver's BAC was 0.2‰.").decision());
+        assertEquals(COVERED, assess(text, REPORT + "The driver was sober.").decision());
+    }
+
+
+    @Test
+    void venueAloneDoesNotEstablishParticipationEvenWithAnAllSessionsClause() {
+        String policy = POLICY_TEXT.replace("Participation in races or speed trials", "All track sessions are excluded");
+        var parking = assess(policy, REPORT + "Location: Circuit parking area");
+        assertEquals(UNCERTAIN, parking.decision(), parking.notes());
+        assertTrue(parking.notes().contains("session"));
+        assertEquals(NOT_COVERED, assess(policy, REPORT + "I was on a recreational track day.").decision());
+        assertEquals(COVERED, assess(POLICY_TEXT, REPORT + "I did not participate in a race.").decision());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I was driving. My car was not damaged in the collision.",
+            "The policyholder was driving. My BAC was 0.2‰. Police summary: BAC not measured.",
+            "The driver's BAC was 0.23‰. The passenger's BAC was 0.94‰.",
+            "I was driving. My BAC was 0.45‰. Later the reading was disputed.",
+            "My insurance covered a commercial vehicle. I was making paid deliveries without written endorsement, but I had prior written endorsement.",
+            "The driver was drinking during the collision.",
+            "I was at a track day, not racing. I was competing in a speed trial.",
+            "Police report: Driver BAC 0.2‰. The driver was possibly impaired by controlled substances.",
+            "Driver: Policyholder\nPolice report: BAC 0.6‰, tested person unknown."})
+    void doNotResolveContradictionsOrGuessTheSubject(String report) {
+        var result = evaluate(report);
+        assertEquals(UNCERTAIN, result.decision(), result.notes());
+        assertTrue(result.requiresReview());
+    }
+
+    @Test
+    void factsForASingleIncidentCanSpanDocumentationLines() {
+        String policy = POLICY_TEXT.replace("BAC > 0.4‰", "BAC >\n0.4‰");
+        String claim = REPORT + "Police report: The driver had a blood alcohol concentration of\n0.77‰.\n"
+                + "Police summary: BAC 0.770‰.";
+        var result = assess(policy, claim);
+        assertEquals(NOT_COVERED, result.decision(), result.notes());
+        assertTrue(result.notes().contains("corroborate"));
+        for (int line : List.of(5, 6, 7)) {
+            assertTrue(result.evidence().stream().anyMatch(e -> e.sourceType() == CLAIM && e.line() == line));
+        }
+    }
+
+    @Test
+    void anUnrelatedPersonsMeasurementDoesNotOverrideExplicitNegative() {
+        var result = evaluate("The driver was sober.\nThe other driver's BAC was 0.9‰.");
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertTrue(result.notes().contains("explicitly"));
+    }
+
+    @Test
+    void endorsementExceptionMustActuallyBeAffirmed() {
+        var result = evaluate("I made paid deliveries. I did not have prior written endorsement.");
+        assertEquals(NOT_COVERED, result.decision(), result.notes());
+        var unknown = evaluate("I made paid deliveries. I applied for prior written endorsement.");
+        assertEquals(UNCERTAIN, unknown.decision());
+        assertTrue(unknown.notes().contains("endorsement"));
+    }
+
+
+    @Test
+    void standaloneAndSummaryReadingsRequireAnAttributionLink() {
+        for (String addition : List.of("An unknown person's BAC was 0.78‰.", "A witness had a BAC of 0.78‰.",
+                "The driver was not the policyholder.", "Police report: BAC 0.78‰, subject unknown.")) {
+            var result = evaluate("I was driving. My BAC was 0.78‰.\n" + addition);
+            assertEquals(UNCERTAIN, result.decision(), addition + " " + result.notes());
+        }
+        var result = evaluate("The driver had a BAC of 0.655‰.\nSummary: BAC 0.6550‰.");
+        assertEquals(NOT_COVERED, result.decision());
+        assertTrue(result.notes().contains("summary"));
+    }
+
+    @Test
+    void claimWideExclusionOutranksAnIndependentUnresolvedIssue() {
+        var result = evaluate("I was making paid deliveries. I deliberately damaged my vehicle.");
+        assertEquals(NOT_COVERED, result.decision());
+        assertNull(result.deductible());
+        assertTrue(result.applicableExclusions().contains(new Exclusion("Article 7.1", Status.APPLIED)));
+        assertTrue(result.applicableExclusions().contains(new Exclusion("Article 7.4", Status.UNRESOLVED)));
+    }
+
+    @Test
+    void clearUnderLimitDoesNotDismissAnIndependentDrugExclusionInSameArticle() {
+        var result = evaluate("The driver's BAC was 0.20‰. The driver was impaired by drugs.");
+        assertEquals(NOT_COVERED, result.decision());
+        assertEquals(List.of(new Exclusion("Article 7.3", Status.APPLIED)), result.applicableExclusions());
+        assertTrue(result.notes().contains("controlled substances"));
+    }
+
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I was not involved in a race.", "I did not enter a competition.",
+            "I was not making paid deliveries.", "I did not use the car for commercial purposes.",
+            "The other driver was drunk and I was sober."})
+    void negativeStatementsDoNotDescribeParticipation(String report) {
+        var result = evaluate(report);
+        assertEquals(COVERED, result.decision(), result.notes());
+    }
+
+    @Test
+    void distinguishAlcoholEvidenceFromASilentReport() {
+        var result = evaluate("I was driving. Police measured my BAC at 0.41‰.");
+        assertEquals(NOT_COVERED, result.decision());
+        assertTrue(result.notes().contains("first-person"));
+        assertTrue(result.notes().contains("policyholder"));
+        assertEquals(UNCERTAIN, evaluate("I was driving. The driver was over the alcohol limit.").decision());
+        assertEquals(UNCERTAIN, evaluate("The driver was intoxicated during the collision. His BAC was not recorded.").decision());
+    }
+
+    @Test
+    void competingAndRecreationalUseInOneReportNeedsReview() {
+        var result = evaluate("The session was non-competitive but I participated in a race.");
+        assertEquals(UNCERTAIN, result.decision(), result.notes());
+    }
+
+}
