@@ -21,6 +21,19 @@ final class ClaimParser {
             + "(" + DECIMAL + ") *(" + UNIT + ")?(?![\\d\\p{L}]|[.,]\\d)");
     private static final Pattern TIME = pattern("\\b(?:[01]?\\d|2[0-3]):[0-5]\\d\\b");
     private static final Pattern SCREEN = pattern("^(alcohol|drug)\\b([^:]{0,40}): *(.*)");
+    private static final Pattern DELIVERY = pattern("\\b(?:paid deliver(?:y|ies)|"
+            + "(?:deliver(?:ed|ing)?(?: (?!and |but |not |without )[\\p{L}-]+){0,4}|deliveries|delivery) "
+            + "(?:for|((?:but )?not for|without)) (?:pay|payment|a fee|money))\\b");
+    private static final Pattern DELIVERY_DENIAL = pattern("(?:\\b(?:not|never|no|without)|n't) "
+            + "(?:(?:make|making|do|doing|perform|performing) )?(?:(?:a|any) )?$");
+    private static final Pattern DELIVERY_QUESTION = pattern("\\bdeliver(?:ed|ing|y|ies)?\\b[^.;]{0,60}?"
+            + "(?: for (?:work|possible payment|compensation)|(?:payment|pay) (?:was |is )?"
+            + "(?:unclear|uncertain|unknown|unconfirmed|disputed))\\b");
+    private static final String INCIDENT = "(?:the )?(?:impact|accident|collision|incident)";
+    private static final Pattern OTHER_INSURANCE = pattern("\\b" + OTHER + "(?:'s)? "
+            + "(?:(?:was|is|has been|had|has|provided|previously|formerly|a|the|not|no|valid|proof of|"
+            + "identified and|replacement) ){0,6}"
+            + "(?:insured|uninsured|insurance|policy|cover(?:age)?)\\b");
     private static final Pattern FIELD = pattern("^(?:description(?: of (?:incident|accident|the incident))?|"
             + "narrative|accident description|incident description|statement|police (?:report|observation|summary|findings)|"
             + "summary|details|circumstances|additional information|observations): *");
@@ -106,11 +119,7 @@ final class ClaimParser {
                     && !identity.matches(".*\\b(?:unknown|anonymous|driver|motorist|insurance|insured|uninsured|not|none)\\b.*")) {
                 facts.add(IDENTIFIED);
             }
-            if (party.matches(".*\\b(?:uninsured|not insured)\\b.*")) facts.add(UNINSURED);
-            else if (party.matches(".*\\binsured(?: (?:by|with) .+)?")
-                    && !party.matches(".*\\b(?:unknown|pending|possibly|unconfirmed|unclear|unverified|maybe)\\b.*")) {
-                facts.add(INSURED);
-            }
+            insuranceAtIncident(party);
             lines.cite(p, "third-party identification");
             return;
         } else {
@@ -131,9 +140,18 @@ final class ClaimParser {
                     recognized = true;
                 }
             }
-            for (String statement : FIELD.matcher(text).replaceFirst("").split("(?<=[.!?;]) +|"
-                    + "(?:, | (?:and|but|while) )(?=(?:i |my bac|the (?:policyholder|driver|other driver|third party) ))")) {
-                recognized |= sentence(statement, summary, lines);
+            for (String statement : FIELD.matcher(text).replaceFirst("").split("(?<=[.!?;]) +")) {
+                // Keep validity qualifiers together even when the speaker changes mid-sentence.
+                var insurance = OTHER_INSURANCE.matcher(statement);
+                if (insurance.find()) {
+                    facts.add(THIRD_PARTY);
+                    insuranceAtIncident(statement.substring(insurance.start()));
+                    recognized = true;
+                }
+                for (String clause : statement.split("(?:, | (?:and|but|while|when|whereas) )"
+                        + "(?=(?:i |my bac|(?:the )?(?:policyholder|driver|" + OTHER + "|passenger|another driver) ))")) {
+                    recognized |= sentence(clause, summary, lines);
+                }
             }
             if (recognized) {
                 String field = "incident facts";
@@ -190,7 +208,8 @@ final class ClaimParser {
         }
 
         recognized |= fault(s);
-        boolean otherActor = s.matches("^(?:the )?(?:" + OTHER + "|passenger|another driver)\\b.*");
+        boolean otherActor = s.matches("^(?:(?:at|during) (?:the )?(?:impact|collision|accident),? )?"
+                + "(?:the )?(?:" + OTHER + "|passenger|another driver)\\b.*");
         if (otherActor) {
             recognized = true;
         } else {
@@ -198,7 +217,8 @@ final class ClaimParser {
             recognized |= use(s);
         }
         recognized |= alcohol(s, summary);
-        if (s.matches(".*\\b(?:allegedly|possibly|suspected|disputed|uncertain|may have|might have)\\b.*")) {
+        if (!OTHER_INSURANCE.matcher(s).find()
+                && s.matches(".*\\b(?:allegedly|possibly|suspected|disputed|uncertain|may have|might have)\\b.*")) {
             lines.issues.add("verify tentative incident evidence");
         }
         return recognized;
@@ -245,13 +265,38 @@ final class ClaimParser {
         if (s.matches(".*\\b" + OTHER + " (?:was |is |has been )?(?:identified|insured|uninsured|unidentified|"
                 + "not (?:insured|identified)|had valid insurance|provided (?:proof of insurance|insurance details))\\b.*")) {
             facts.add(THIRD_PARTY);
-            if (s.matches(".*\\b(?:not insured|uninsured)\\b.*")) facts.add(UNINSURED);
-            else if (s.matches(".*\\b(?:insured|valid insurance|proof of insurance)\\b.*")) facts.add(INSURED);
             if (s.matches(".*\\b(?:not identified|unidentified)\\b.*")) facts.add(UNIDENTIFIED);
             else if (s.matches(".*\\b(?:identified|provided insurance details)\\b.*")) facts.add(IDENTIFIED);
             matched = true;
         }
         return matched;
+    }
+
+    private void insuranceAtIncident(String detail) {
+        if (detail.matches(".*\\b(?:unknown|pending|possibly|unconfirmed|unclear|uncertain|unverified|maybe|"
+                + "do not know|don't know|unsure|cannot confirm|whether|may have|might have|disputed|"
+                + "not (?:been )?(?:verified|confirmed))\\b.*")) return;
+
+        boolean endedBefore = detail.matches(".*\\b(?:expired|lapsed|ended|cancelled) (?:before|prior to) "
+                + INCIDENT + "\\b.*");
+        boolean absent = detail.matches(".*\\b(?:uninsured|not insured|no (?:valid |active |current )?insurance)\\b.*")
+                || endedBefore && detail.matches(".*\\bno (?:other|replacement) (?:insurance|cover(?:age)?|policy)\\b.*");
+        boolean active = detail.matches(".*\\b(?<!not )(?:active|valid|in force|insured) (?:at (?:the time of )?|on )"
+                + INCIDENT + "\\b.*")
+                || detail.matches(".*\\breplacement (?:policy|cover(?:age)?|insurance) (?:was |is )?(?:active|valid|in force)");
+        if (absent) facts.add(UNINSURED);
+        if (active) facts.add(INSURED);
+        if (absent || active) return;
+
+        // A past policy is neither proof of current insurance nor evidence against a replacement.
+        boolean endedLater = detail.matches(".*\\b(?:expired|lapsed|ended) after " + INCIDENT + "\\b.*");
+        if (!endedLater && detail.matches(".*\\b(?:previously|formerly|expired|lapsed|ended|cancelled|inactive|"
+                + "no longer|used to be|but|only|subject to|not)\\b.*")) return;
+        // Do not absorb trailing qualifications into an insurer's name.
+        if (endedLater || detail.matches(".*\\b(?:insured|valid insurance|proof of insurance)"
+                + "(?: (?:by|with) [\\p{L}\\d &.'-]+(?: \\([^()]+\\))?)?(?: and identified)?")) {
+            facts.add(INSURED);
+        }
     }
 
     private boolean event(String s) {
@@ -284,15 +329,33 @@ final class ClaimParser {
             facts.add(ACCIDENTAL);
             matched = true;
         }
+        // A denial of a specific job says nothing about other commercial activities.
+        var deliveries = DELIVERY.matcher(s);
+        boolean deliveryMentioned = false;
+        while (deliveries.find()) {
+            deliveryMentioned = true;
+            if (deliveries.group(1) != null || DELIVERY_DENIAL.matcher(s.substring(0, deliveries.start())).find()) {
+                facts.add(NO_PAID_DELIVERY);
+            } else {
+                facts.add(PAID_DELIVERY);
+                facts.add(PAID_USE);
+                facts.add(COMMERCIAL);
+            }
+        }
+        if (!deliveryMentioned && DELIVERY_QUESTION.matcher(s).find()) {
+            facts.add(DELIVERY_PAYMENT_UNCLEAR);
+            deliveryMentioned = true;
+        }
+        matched |= deliveryMentioned;
         if (s.matches(".*\\b(?:no commercial use|not (?:being )?used (?:for commercial purposes|commercially)"
-                + "|not (?:making|doing) paid deliveries|did not use (?:the |my )?(?:vehicle|car) for commercial purposes"
+                + "|did not use (?:the |my )?(?:vehicle|car) for commercial purposes"
                 + "|(?:private|personal) (?:use|purposes)|not (?:for )?commercial|non[- ]commercial)\\b.*")) {
             facts.add(PRIVATE);
             matched = true;
-        } else if (s.matches(".*\\b(?:commercial use|commercial purposes|paid deliver(?:y|ies)|"
+        } else if (s.matches(".*\\b(?:commercial use|commercial purposes|"
                 + "used commercially|carrying paying passengers|taxi service|for hire|hire or reward)\\b.*")) {
             facts.add(COMMERCIAL);
-            if (s.matches(".*\\b(?:paid deliver(?:y|ies)|paying passengers|taxi service|for hire|hire or reward)\\b.*")) {
+            if (s.matches(".*\\b(?:paying passengers|taxi service|for hire|hire or reward)\\b.*")) {
                 facts.add(PAID_USE);
             }
             matched = true;

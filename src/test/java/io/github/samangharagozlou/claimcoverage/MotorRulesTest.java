@@ -378,4 +378,123 @@ class MotorRulesTest {
         assertEquals(UNCERTAIN, result.decision(), result.notes());
     }
 
+    private Claim parsedReport(String narrative) {
+        return parser.claim(new Document("c", CLAIM, REPORT + narrative));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I made a paid delivery.", "I was delivering medical supplies for payment.",
+            "The policyholder delivered parcels for pay.", "I was making deliveries for a fee."})
+    void paidWorkIsExtractedEvenWhenPermissionAllowsIt(String activity) {
+        String statement = activity + " I had a prior written endorsement.";
+        var claim = parsedReport(statement);
+        assertTrue(claim.facts().containsAll(Set.of(COMMERCIAL, PAID_USE, ENDORSED)), claim.facts().toString());
+        assertFalse(claim.has(NO_ENDORSEMENT));
+        assertEquals(COVERED, evaluate(statement).decision());
+        assertEquals(NOT_COVERED, evaluate(activity + " I had no written endorsement.").decision());
+        var pending = evaluate(activity + " The written endorsement was pending.");
+        assertEquals(UNCERTAIN, pending.decision());
+        assertEquals(List.of(new Exclusion("Article 7.4", Status.UNRESOLVED)), pending.applicableExclusions());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I wasn't delivering packages for payment.", "I did not make a paid delivery.",
+            "I was not making any paid deliveries.", "I made no paid deliveries.",
+            "I delivered parcels without payment.", "I was delivering supplies but not for payment.",
+            "I did not deliver packages for payment.", "I didn't make paid deliveries.",
+            "I was stopped when the other motorist was delivering goods for payment.",
+            "The other driver was delivering groceries for payment.", "At impact the other driver made paid deliveries.",
+            "I was waiting for payment for a repair.", "I did not have a written endorsement.",
+            "I delivered a parcel and waited for payment for a repair."})
+    void noPaidWorkFromNegationAnotherActorOrPaymentAlone(String detail) {
+        String statement = detail + " I had no written endorsement.";
+        var claim = parsedReport(statement);
+        assertFalse(claim.has(COMMERCIAL) || claim.has(PAID_USE) || claim.has(PRIVATE), claim.facts().toString());
+        assertEquals(COVERED, evaluate(statement).decision());
+    }
+
+    @Test
+    void deliveryDenialDoesNotOverrideTaxiUseOrProveAllUsePrivate() {
+        var result = evaluate("I was not making paid deliveries. I was carrying paying passengers without written endorsement.");
+        assertEquals(NOT_COVERED, result.decision(), result.notes());
+        assertEquals(COVERED, evaluate("The other driver made paid deliveries but I did not make paid deliveries. "
+                + "I had no written endorsement.").decision());
+    }
+
+    @Test
+    void conflictingAndUnclearDeliveryEvidenceNeedReviewEvenBesideRecognizedFacts() {
+        for (String activity : List.of("I made paid deliveries. I did not make any paid deliveries.",
+                "I was delivering parcels, but payment was uncertain.",
+                "I was delivering parcels for possible payment.", "I was making deliveries for work.")) {
+            var result = evaluate(activity + " I had no written endorsement.");
+            assertEquals(UNCERTAIN, result.decision(), result.notes());
+            assertTrue(result.requiresReview());
+            assertNull(result.deductible());
+        }
+    }
+
+    private static final String NO_FAULT_REPORT = REPORT + "I was not at fault.\nThird party identified: Yes\n";
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Third party: identified, insured by Northwind, but the policy expired before impact.",
+            "Third party: identified, insured by Northwind, but replacement cover is unknown.",
+            "Third party: identified, insured by Northwind, policy expired.",
+            "The other driver was previously insured by Northwind.",
+            "The other driver was insured with Northwind but the policy lapsed before the collision.",
+            "The other driver was insured by Northwind, but I do not know whether coverage was active.",
+            "The other driver was insured by Northwind, but validity at impact is uncertain.",
+            "Third party: identified, insured with Northwind but the policy was not active at impact.",
+            "Third party: identified, insured with Northwind, subject to a validity check.",
+            "The other driver was insured with Northwind but only after the accident.",
+            "Third party: identified, insured with Northwind, but validity has not been verified.",
+            "Third party: identified, policy expired before impact, replacement policy active after the collision.",
+            "Third party: identified, insured by Northwind, but cover ended before impact and replacement is pending."})
+    void insuranceHistoryAloneDoesNotResolveCurrentCover(String detail) {
+        var result = assess(SECOND_POLICY, NO_FAULT_REPORT + detail);
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertTrue(result.requiresReview(), result.notes());
+        assertNull(result.deductible());
+        assertTrue(result.notes().contains("insurance"));
+        assertTrue(result.evidence().stream().anyMatch(e -> e.sourceType() == CLAIM && e.quote().equals(detail)));
+        var simpler = assess(SECOND_POLICY.replace("identified and insured", "identified"), NO_FAULT_REPORT + detail);
+        assertEquals(COVERED, simpler.decision());
+        assertFalse(simpler.requiresReview());
+        assertEquals(new Money(new BigDecimal("0.00"), "EUR"), simpler.deductible());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Third party: identified, insured with Northwind, active at impact and expired later.",
+            "The other driver was insured with Northwind and the policy expired after the collision.",
+            "Third party: identified, old policy expired before impact but a replacement policy was active at impact.",
+            "The other driver had a replacement policy in force at the time of the accident.",
+            "The other driver was identified and insured."})
+    void validInsuranceAtImpactPermitsWaiver(String detail) {
+        var result = assess(SECOND_POLICY, NO_FAULT_REPORT + detail);
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertFalse(result.requiresReview(), result.notes());
+        assertEquals(new Money(new BigDecimal("0.00"), "EUR"), result.deductible());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"The other driver was insured by Northwind but the policy expired before impact "
+            + "and the driver had no other insurance.", "Third party: identified, no insurance at impact.",
+            "The other driver was uninsured at the time of the collision.",
+            "The other driver was not insured at impact.",
+            "Third party: identified, formerly insured with Northwind but no current insurance."})
+    void confirmedAbsenceOfCurrentInsuranceRetainsDeductible(String detail) {
+        var result = assess(SECOND_POLICY, NO_FAULT_REPORT + detail);
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertFalse(result.requiresReview(), result.notes());
+        assertEquals(new Money(new BigDecimal("1025.25"), "EUR"), result.deductible());
+    }
+
+    @Test
+    void commercialTripAndPossiblePaymentDoNotProveHireForReward() {
+        String hireOnly = POLICY_TEXT.replace("Commercial use", "Hire or reward");
+        var result = assess(hireOnly, REPORT + "I used my vehicle for commercial purposes. "
+                + "I was delivering supplies for possible payment. I had no written endorsement.");
+        assertEquals(UNCERTAIN, result.decision(), result.notes());
+        assertEquals(List.of(new Exclusion("Article 7.4", Status.UNRESOLVED)), result.applicableExclusions());
+    }
+
 }

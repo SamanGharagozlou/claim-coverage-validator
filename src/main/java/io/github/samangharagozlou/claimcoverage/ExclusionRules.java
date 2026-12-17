@@ -47,11 +47,8 @@ final class ExclusionRules {
         } else {
             rules.check(impairment, IMPAIRED, NO_ALCOHOL, "driver impairment by alcohol");
         }
-        rules.commercial(terms.get(Rule.COMMERCIAL));
-        if (claim.has(PAID_USE)) rules.commercial(terms.get(Rule.HIRE));
-        else if (claim.has(COMMERCIAL) && terms.containsKey(Rule.HIRE) && !claim.has(ENDORSED)) {
-            rules.record(terms.get(Rule.HIRE), UNRESOLVED, "verify whether commercial use was for hire or reward");
-        }
+        rules.commercial(terms.get(Rule.COMMERCIAL), COMMERCIAL);
+        rules.commercial(terms.get(Rule.HIRE), PAID_USE);
         rules.event(terms);
         var exclusions = rules.results.entrySet().stream().map(e -> new Exclusion(e.getKey(), e.getValue())).toList();
         return new Evaluation(exclusions, rules.reasons.isEmpty() ? "" : String.join(" ", rules.reasons) + " ");
@@ -68,9 +65,16 @@ final class ExclusionRules {
         else record(article, APPLIED, description);
     }
 
-    private void commercial(String article) {
-        if (article == null || !claim.has(COMMERCIAL)) return;
-        if (claim.has(PRIVATE) || claim.has(ENDORSED) && claim.has(NO_ENDORSEMENT)) {
+    private void commercial(String article, Fact requiredUse) {
+        if (article == null) return;
+        if (!claim.has(requiredUse)) {
+            if (!claim.has(ENDORSED) && (claim.has(DELIVERY_PAYMENT_UNCLEAR) || claim.has(COMMERCIAL))) {
+                record(article, UNRESOLVED, "verify whether the vehicle was used for hire or reward");
+            }
+            return;
+        }
+        if (claim.has(PRIVATE) || (claim.has(PAID_DELIVERY) && claim.has(NO_PAID_DELIVERY))
+                || (claim.has(ENDORSED) && claim.has(NO_ENDORSEMENT))) {
             record(article, UNRESOLVED, "conflicting evidence about commercial use or endorsement");
         } else if (claim.has(NO_ENDORSEMENT)) {
             record(article, APPLIED, "commercial use without the required written endorsement");

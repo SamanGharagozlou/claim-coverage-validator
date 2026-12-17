@@ -211,4 +211,57 @@ class MotorApiTest {
         assertNull(result.deductible());
     }
 
+    @Test
+    void negatedDeliveriesCannotTriggerCommercialExclusion() throws Exception {
+        String report = fixture("queue").replace("The other driver admitted fault.",
+                "The other driver admitted fault. I did not make any paid deliveries. "
+                        + "I did not have a written endorsement.");
+        var result = assess(fixture("policy"), report);
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertTrue(result.applicableExclusions().isEmpty());
+        assertEquals(new Money(new BigDecimal("0.00"), "EUR"), result.deductible());
+        assertFalse(result.requiresReview());
+        cited(result, POLICY, 18, 22, 23);
+        cited(result, CLAIM, 6, 8, 9);
+    }
+
+    @Test
+    void deliveringForPaymentCountsAsPaidUseWithoutEndorsement() throws Exception {
+        String report = fixture("queue").replace("The other driver admitted fault.",
+                "The other driver admitted fault. I was delivering food for payment "
+                        + "without a written endorsement.");
+        var result = assess(fixture("policy"), report);
+        assertEquals(NOT_COVERED, result.decision(), result.notes());
+        assertEquals(List.of(new Exclusion("Article 8.4", Status.APPLIED)),
+                result.applicableExclusions());
+        assertNull(result.deductible());
+        cited(result, POLICY, 18);
+        cited(result, CLAIM, 6);
+    }
+
+    @Test
+    void expiredThirdPartyPolicyCannotWaiveDeductible() throws Exception {
+        String report = fixture("queue").replace("Third party insured: Yes",
+                "Third party: Yes - identified, insured with Acme, but the policy expired "
+                        + "before the accident and the driver had no other insurance.");
+        var result = assess(fixture("policy"), report);
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertEquals(new Money(new BigDecimal("375.50"), "EUR"), result.deductible());
+        assertFalse(result.requiresReview());
+        cited(result, CLAIM, 9);
+        cited(result, POLICY, 6, 22, 23);
+    }
+
+    @Test
+    void historicalInsuranceWithUnknownValidityNeedsWaiverReview() throws Exception {
+        String report = fixture("queue").replace("Third party insured: Yes",
+                "Third party: Yes - identified, insured with Acme, but I do not know "
+                        + "if the policy was still active on the accident date.");
+        var result = assess(fixture("policy"), report);
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertNull(result.deductible());
+        assertTrue(result.requiresReview());
+        assertEquals(Confidence.LOW, result.confidence());
+        cited(result, CLAIM, 9);
+    }
 }
