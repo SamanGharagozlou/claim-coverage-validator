@@ -29,11 +29,8 @@ final class DeductibleRules {
         }
         String label = " " + waiver.clause();
         if (!missing.isEmpty()) return unresolved(label, missing);
-        String failure = null;
-        if (claim.has(AT_FAULT)) failure = "the policyholder was at fault";
-        else if (needsOther && claim.has(NO_THIRD_PARTY)) failure = "no third party was involved";
-        else if (waiver.requiresIdentification() && claim.has(UNIDENTIFIED)) failure = "the third party was unidentified";
-        else if (waiver.requiresInsurance() && claim.has(UNINSURED)) failure = "the third party was uninsured";
+        String failure = independentFailure(waiver, claim);
+        if (failure == null && waiver.requiresInsurance() && claim.has(UNINSURED)) failure = "the third party was uninsured";
         if (failure != null) {
             return new Result(policy.deductible(), label + " waiver declined because " + failure
                     + ". Standard deductible applies.");
@@ -50,6 +47,15 @@ final class DeductibleRules {
                 + (waiver.requiresInsurance() ? " Insurance confirmed." : "");
         return new Result(new Money(new BigDecimal("0.00"), policy.deductible().currency()),
                 " Deductible waived under" + label + "." + basis + conditions);
+    }
+
+    static String independentFailure(Waiver waiver, Claim claim) {
+        if (claim.has(AT_FAULT)) return "the policyholder was at fault";
+        if ((waiver.requiresIdentification() || waiver.requiresInsurance()) && claim.has(NO_THIRD_PARTY)) {
+            return "no third party was involved";
+        }
+        if (waiver.requiresIdentification() && claim.has(UNIDENTIFIED)) return "the third party was unidentified";
+        return null;
     }
 
     private static Result unresolved(String label, List<String> missing) {

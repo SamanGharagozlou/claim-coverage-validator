@@ -67,6 +67,10 @@ final class ExclusionRules {
 
     private void commercial(String article, Fact requiredUse) {
         if (article == null) return;
+        if (claim.has(COMMERCIAL_TIMING_UNCLEAR)) {
+            record(article, UNRESOLVED, "verify commercial use and permission at the time of the incident");
+            return;
+        }
         if (!claim.has(requiredUse)) {
             if (!claim.has(ENDORSED) && (claim.has(DELIVERY_PAYMENT_UNCLEAR) || claim.has(COMMERCIAL))) {
                 record(article, UNRESOLVED, "verify whether the vehicle was used for hire or reward");

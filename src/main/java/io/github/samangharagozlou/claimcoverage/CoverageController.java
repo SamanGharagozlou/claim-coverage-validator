@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
@@ -25,6 +26,11 @@ class CoverageController {
     private final DocumentStore documents = new DocumentStore();
     private final DocumentParser parser = new DocumentParser();
     private final CoverageRules rules = new CoverageRules();
+    private final ClaimReview review;
+
+    CoverageController(ClaimReview review) {
+        this.review = review;
+    }
 
     @PostMapping("/policies")
     @ResponseStatus(CREATED)
@@ -42,12 +48,18 @@ class CoverageController {
     Assessment validate(@Valid @RequestBody Pair pair) {
         var policy = parser.policy(documents.find(pair.policyId(), POLICY)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND)));
-        var claim = parser.claim(documents.find(pair.claimId(), CLAIM)
-                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND)));
+        var original = documents.find(pair.claimId(), CLAIM)
+                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND));
+        var claim = parser.claim(original);
         if (CoverageRules.referencesConflict(policy, claim)) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
         }
-        return rules.assess(policy, claim);
+        return review.apply(original, policy, claim, rules.assess(policy, claim));
+    }
+
+    @ExceptionHandler(ReviewFailure.class)
+    ResponseEntity<Map<String, String>> reviewFailed(ReviewFailure error) {
+        return ResponseEntity.status(error.status()).body(Map.of("error", error.getMessage()));
     }
 
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentNotValidException.class})

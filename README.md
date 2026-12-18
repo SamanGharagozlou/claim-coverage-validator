@@ -9,7 +9,7 @@ Use JDK 21. The wrapper downloads Maven 3.10.3 and the project uses Spring Boot 
 ```sh
 ./mvnw --version
 ./mvnw -B clean verify
-java -jar target/claim-coverage-validator-0.0.1-SNAPSHOT.jar --server.address=127.0.0.1
+CLAIM_REVIEW_MODE=off java -jar target/claim-coverage-validator-0.0.1-SNAPSHOT.jar --server.address=127.0.0.1
 ```
 
 Use synthetic documents only. The API has no authentication. A concurrent in-memory map stores the original text under a fresh opaque ID per upload, even for the same policy number. **Restarting discards every document.** The application sets no limit on stored document count or total retained text and never evicts uploads. Repeated or large uploads can exhaust the JVM heap.
@@ -104,7 +104,7 @@ Supply one policy and one incident per pair. Use the document bodies without ass
 The controller looks up immutable uploads and distinguishes input errors from coverage review. The rules require a usable pair, period, date, grant, standard deductible and evidence for the requested vehicle loss. A date outside the policy period defeats coverage. An established claim-wide exclusion overrides the grant and any component split. An unresolved exclusion without another decisive ground requires review. A deductible by itself cannot produce `PARTIAL`.
 
 - **Intent and vehicle use.** Supported clauses concern intentional damage by the policyholder and commercial use without a written endorsement. Paid deliveries are an example of commercial use. An affirmative prior written endorsement clears that exception. A pending request or silence about permission leaves the matter unresolved when commercial use is established.
-- **Delivery evidence.** The parser recognizes direct statements such as `I delivered parcels for pay` and `I made a paid delivery`. A denial concerns that activity alone. The other driver's work, an unrelated payment or a missing endorsement alone cannot establish commercial use. Conflicting accounts of paid deliveries and unresolved payment for delivery work can require review. Keep each actor and activity together. The parser does not resolve arbitrary pronouns or infer payment from a job title.
+- **Delivery evidence.** The parser recognizes direct statements such as `I delivered parcels for pay` and `I made a paid delivery`. A denial concerns that activity alone. The other driver's work, an unrelated payment or a missing endorsement alone cannot establish commercial use. Conflicting accounts of paid deliveries and unresolved payment for delivery work can require review. Keep each actor and activity together. Use separate sentences for past and current work. A previous job or last year’s endorsement alone does not establish work or permission at impact. The parser does not resolve arbitrary pronouns or infer payment from a job title.
 - **Events.** Competition or time and speed trials can trigger an exclusion. A circuit location alone does not establish racing. If the clause requires a closed venue, the rules also check for evidence that the venue was closed. Under this exercise's convention, even untimed, recreational use needs classification under a general competitive-event clause. An express track-session rule can resolve that question.
 - **Alcohol and controlled substances.** Evaluate the supplied operator and threshold with `BigDecimal`. A negative report is distinct from silence. In the absence of an indicator, the engine does not presume impairment or require a police report. A material but unresolved reading requires review. Neither state creates an artificial BAC of zero. Evidence of drug impairment can independently trigger a combined clause.
 - **Attribution.** A first-person driving account is taken as the policyholder's account. A bare police summary can corroborate an attributed driver measurement for the same incident if there is no competing subject. Equal decimals at different precision retain every citation. Conflicting readings, distinct stated times, unclear subjects or incompatible units require review. Use the same BAC scale throughout. An omitted unit assumes the common scale. There is no unit conversion. Third-party measurements cannot substitute for the driver's measurement.
@@ -117,9 +117,75 @@ For waivers requiring insurance, an unqualified affirmative report is taken to d
 
 Keep the timing and replacement details together in the third-party field or the same narrative sentence. Use relative timing such as `before the collision` or `active at impact`. The service does not check insurer records or reconstruct a sequence of policies from separate dates.
 
+## Optional claim review
+
+The default is `off`. The three endpoints work without credentials or inference access, even if an API key happens to be present. The packaged service binds to loopback by default. Keep it local and use synthetic reports only.
+
+### Reproduce the experiment offline
+
+Run the following with JDK 21. Maven needs its normal build dependencies. Surefire excludes the provider key and mode from test processes. The integration test starts a real HTTP service and a Java HTTP stub on ephemeral loopback ports. Its dummy key and endpoint exist only in test wiring.
+
+```sh
+./mvnw -B -Dtest=ClaimReviewTest,AnthropicReviewApiTest test
+```
+
+With the default service running, reuse the shell functions above to see the deterministic results.
+
+```sh
+motor=$(jq -Rs '{text:.}' examples/motor/policy.txt | send_json policies | jq -r .policy_id)
+for report in driver other-driver; do
+  claim=$(jq -Rs '{text:.}' "examples/review/$report.txt" | send_json claims | jq -r .claim_id)
+  assess "$motor"
+done
+```
+
+Only the actor on claim line 5 changes. Both reports satisfy the waiver through lines 6–8 and policy lines 22–23. The stub supplies one finding about the courier fee. The rule under review is Article 8.4 on policy line 18.
+
+| Synthetic claim | Default | With the scripted finding |
+|---|---|---|
+| [Insured driver](examples/review/driver.txt) | COVERED, EUR 0 | UNCERTAIN, 8.4 UNRESOLVED, no deductible. Ask whether this was paid work and whether written permission applied. |
+| [Other driver](examples/review/other-driver.txt) | COVERED, EUR 0 | Identical assessment. The other driver's work does not establish use by the insured driver. |
+
+These are development fixtures. A stub tests the protocol and decision safeguards. Only a separate evaluation on fresh cases can test model quality.
+
+### Data flow and limits
+
+1. Java looks up typed uploads, checks linkage and runs the existing rules. Review runs only on validation, including eligible HIGH results. It skips unusable references, invalid policy prerequisites, dates outside the period, unrelated decisive denials and policies without a relevant commercial-use clause or insurance-dependent waiver.
+2. The server checks the SHA-256 digest of the exact UTF-8 bytes of the decoded claim string before external extraction. Digest approval controls disclosure only. Policy contents, opaque IDs and the baseline decision stay local. The selector sends numbered, relevant narrative passages, including wrapped qualifiers. It omits administrative fields and blocks selected passages containing unsupported characters, digits or sensitive markers. A human must still review every synthetic file. These filters cannot reliably detect every identifier or secret in prose.
+3. The [Messages API](https://platform.claude.com/docs/en/api/messages/create) adapter uses `POST https://api.anthropic.com/v1/messages`, `anthropic-version: 2026-10-21` and [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) with a static closed schema. Prompt `claim-review-v1` separates instructions from untrusted passage JSON. No tools, redirects, streaming, model substitution or request replay. At most one request per eligible validation. **Repeating validation can incur another charge.**
+4. The limits are 16 KiB per original review input, 32 selected lines of up to 600 Java characters each, 24 KiB request, 32 KiB response, 1,024 output tokens, six findings, three seconds to connect and twenty seconds overall. The service rejects excess data instead of truncating it.
+5. Java accepts optional leading thinking blocks and ignores their contents. It requires exactly one final text block with a JSON findings array, which may be empty. Multiple answers, tool requests and incomplete outputs are rejected. Each finding has exactly `topic`, `actor`, `polarity`, `time`, `line` and `quote`. Topics are paid work, written endorsement and third-party insurance. Actor, polarity and timing each support UNKNOWN. Java rejects duplicate keys, repeated topics on the same line, fabricated references and clipped quotes. It binds the claim ID locally, verifies the entire physical line verbatim at its one-based position and reuses the original evidence.
+6. English wording checks examine the subject, negation, timing and qualifications. Exact text proves provenance only. Ambiguous speakers, indirect statements, unusual wording, multiple events or qualifications across independent passages can still cause missed concerns, rejected output or unnecessary referrals. Embedded instructions have no authority over Java.
+
+Java can keep a supported assessment, add a specific question to an existing review or refer a material conflict. A contested commercial denial may become UNCERTAIN. An independent exclusion still controls. A waiver-only question keeps COVERED or PARTIAL and makes the deductible null when insurance could affect it. A separately failed prerequisite still blocks a waiver. A model cannot approve, deny, waive a deductible, clear a conflict, set confidence, change a threshold or calculate money.
+
+| Assisted-mode status | Meaning |
+|---|---|
+| 403 | Claim not approved for egress or passage failed the disclosure checks |
+| 413 | Input or serialized request exceeds the review limits |
+| 502 | Provider rejection including access errors, malformed or oversized output, refusal, incomplete generation or failed evidence validation |
+| 503 | Connection failure, timeout, upstream 408, 429 or 5xx |
+
+Technical errors return a fixed error message and no assessment. Empty or corroborating findings preserve the original response. Operational logging is limited to configured model, prompt version, elapsed time, token counts when available and transport outcome. Keep HTTP tracing, header logging and request-body logging disabled.
+
+### Future live experiment only
+
+Live review requires separate spending approval and confirmation of an authorized API workspace. Never enable it for real claims, assignment documents or private checks. Use server process environment variables only. Do not put keys in command lines, examples, logs, Git, CI or chat.
+
+| Setting | Server behavior |
+|---|---|
+| `CLAIM_REVIEW_MODE` | Unset or `off` for offline use. Explicit `anthropic` requires `127.0.0.1`, approved digests and a key at startup. |
+| `CLAIM_REVIEW_MODEL` | Defaults to `claude-sonnet-5-5`. Check [model availability](https://platform.claude.com/docs/en/models/overview) for the approved workspace. |
+| `CLAIM_REVIEW_ALLOWLIST` | Comma-separated lowercase SHA-256 digests of 1–100 operator-reviewed synthetic claim bodies. No spaces. |
+| `ANTHROPIC_API_KEY` | Supply privately through the process environment only for an authorized live run. |
+
+To approve an invented fixture, inspect its complete contents and run `shasum -a 256 examples/review/driver.txt` or the equivalent for the new file. Put only its digest in the operator's allowlist and restart. Upload with `jq -Rs` so trailing newlines survive. Changing a single byte requires new approval. No REST field can configure the provider or authorize disclosure.
+
+For a future five-case smoke test, write down expected outcomes first. Use fresh synthetic cases covering paid work with unclear permission, work by the other driver, expired cover with possible replacement, valid cover cancelled later and an embedded instruction. Run all five offline first. After authorization, use a separate counter outside the model to limit the operator to five assisted validations, one per pair. Stop at the first provider error. Do not retry. Record only coarse outcomes, source validity, latency, billed token counts, [estimated cost](https://platform.claude.com/docs/en/about-claude/pricing) and whether each referral helped. Keep tuning cases out of held-out evaluation. Compare missed exclusions, false denials, incorrect waivers and unnecessary referrals separately.
+
 ## Optional private check
 
-After `./mvnw -B clean verify`, run the following from the project root on macOS or Linux. Set the four variables to explicit UTF-8 body files outside the checkout. Use a semicolon between classpath entries on Windows.
+After `./mvnw -B clean verify`, use a separate process with review disabled and no provider credentials. Keep all private files outside the checkout and the allowlist. Set the four variables to explicit UTF-8 body files. Use a semicolon between classpath entries on Windows.
 
 ```sh
 java -cp target/classes:target/test-classes \
