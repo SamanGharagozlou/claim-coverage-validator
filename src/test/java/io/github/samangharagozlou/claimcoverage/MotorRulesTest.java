@@ -497,4 +497,41 @@ class MotorRulesTest {
         assertEquals(List.of(new Exclusion("Article 7.4", Status.UNRESOLVED)), result.applicableExclusions());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "I was not carrying paying passengers.",
+            "I wasn't operating a taxi service.",
+            "I was not using the car for commercial purposes.",
+            "I made paid deliveries last year.",
+            "I previously carried paying passengers.",
+            "I used to operate a taxi service."
+    })
+    void onlyCommercialUseOnThisTripCanExcludeTheClaim(String context) {
+        var result = evaluate(context + " I had no written endorsement.");
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertTrue(result.applicableExclusions().isEmpty());
+    }
+
+    @Test
+    void separateCurrentCommercialUseStillControls() {
+        var result = evaluate("I made paid deliveries last year. At impact I was carrying paying passengers. "
+                + "I had no written endorsement.");
+        assertEquals(NOT_COVERED, result.decision(), result.notes());
+        assertEquals(List.of(new Exclusion("Article 7.4", Status.APPLIED)), result.applicableExclusions());
+    }
+
+    @Test
+    void pastEndorsementDoesNotProveCurrentPermission() {
+        var result = evaluate("I had prior written endorsement last year. I was making paid deliveries at impact.");
+        assertEquals(UNCERTAIN, result.decision(), result.notes());
+        assertTrue(result.requiresReview());
+    }
+
+    @Test
+    void mixedTimeReferencesReferOnlyTheRelevantClause() {
+        var result = evaluate("I made paid deliveries last year and still do. I had no written endorsement.");
+        assertEquals(UNCERTAIN, result.decision(), result.notes());
+        assertEquals(List.of(new Exclusion("Article 7.4", Status.UNRESOLVED)), result.applicableExclusions());
+        assertTrue(result.requiresReview());
+    }
 }

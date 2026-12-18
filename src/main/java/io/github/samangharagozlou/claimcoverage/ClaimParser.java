@@ -29,6 +29,13 @@ final class ClaimParser {
     private static final Pattern DELIVERY_QUESTION = pattern("\\bdeliver(?:ed|ing|y|ies)?\\b[^.;]{0,60}?"
             + "(?: for (?:work|possible payment|compensation)|(?:payment|pay) (?:was |is )?"
             + "(?:unclear|uncertain|unknown|unconfirmed|disputed))\\b");
+    private static final Pattern FORMER_USE = pattern(
+            "\\b(?:previously|formerly|used to|last (?:week|month|year))\\b");
+    private static final Pattern USE_SUBJECT = pattern(
+            "\\b(?:paid|paying|payment|commercial|taxi|hire|reward|deliver\\w*|endorsement)\\b");
+    private static final Pattern DENIED_SERVICE = pattern(
+            "\\b(?:not|never|wasn't|weren't|didn't) (?:carry(?:ing)? paying passengers"
+            + "|(?:operate|operating|run|running|providing) (?:a )?taxi service)\\b");
     private static final String INCIDENT = "(?:the )?(?:impact|accident|collision|incident)";
     private static final Pattern OTHER_INSURANCE = pattern("\\b" + OTHER + "(?:'s)? "
             + "(?:(?:was|is|has been|had|has|provided|previously|formerly|a|the|not|no|valid|proof of|"
@@ -329,6 +336,20 @@ final class ClaimParser {
             facts.add(ACCIDENTAL);
             matched = true;
         }
+        // A past job or permission alone says nothing about the trip under review.
+        if (FORMER_USE.matcher(s).find() && USE_SUBJECT.matcher(s).find()) {
+            if (s.matches(".*\\b(?:still|since|now|today|currently|continued|started|began|"
+                    + "at (?:the )?(?:impact|collision|incident|accident|time)|this trip|during|"
+                    + "and|but|while|until|which|bought|purchased|renewed)\\b.*")) {
+                facts.add(COMMERCIAL_TIMING_UNCLEAR);
+            }
+            return true;
+        }
+        var deniedService = DENIED_SERVICE.matcher(s);
+        if (deniedService.find()) {
+            s = deniedService.replaceAll(" ");
+            matched = true;
+        }
         // A denial of a specific job says nothing about other commercial activities.
         var deliveries = DELIVERY.matcher(s);
         boolean deliveryMentioned = false;
@@ -348,7 +369,7 @@ final class ClaimParser {
         }
         matched |= deliveryMentioned;
         if (s.matches(".*\\b(?:no commercial use|not (?:being )?used (?:for commercial purposes|commercially)"
-                + "|did not use (?:the |my )?(?:vehicle|car) for commercial purposes"
+                + "|(?:did not use|didn't use|not using|wasn't using) (?:the |my )?(?:vehicle|car) for commercial purposes"
                 + "|(?:private|personal) (?:use|purposes)|not (?:for )?commercial|non[- ]commercial)\\b.*")) {
             facts.add(PRIVATE);
             matched = true;
