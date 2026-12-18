@@ -208,6 +208,12 @@ async function post(path, body, expected, signal) {
   const response = await fetch("/" + path, {method: "POST", redirect: "error", signal,
     headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   if (response.status !== expected) {
+    if (response.status === 503) {
+      const problem = await response.json().catch(() => null);
+      if (problem?.code === "STORAGE_FULL") {
+        throw new Error("Document storage is full. Existing IDs still work. Restarting clears all uploads.");
+      }
+    }
     const advice = {400: "Check for empty or malformed inputs.", 403: "Check server review settings.",
       413: "Reduce the document size.", 422: "The policy numbers conflict. Check both documents.",
       502: "The review response could not be used.", 503: "The review service is unavailable."};

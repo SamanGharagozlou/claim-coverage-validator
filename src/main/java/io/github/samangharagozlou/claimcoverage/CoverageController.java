@@ -3,7 +3,7 @@ package io.github.samangharagozlou.claimcoverage;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
-import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -23,12 +23,16 @@ class CoverageController {
     record Pair(@NotNull @Pattern(regexp = NONBLANK) String policyId,
                 @NotNull @Pattern(regexp = NONBLANK) String claimId) {}
 
-    private final DocumentStore documents = new DocumentStore();
+    private final DocumentStore documents;
     private final DocumentParser parser = new DocumentParser();
     private final CoverageRules rules = new CoverageRules();
     private final ClaimReview review;
 
-    CoverageController(ClaimReview review) {
+    CoverageController(ClaimReview review,
+                       @Value("${coverage.max-documents}") int maxDocuments,
+                       @Value("${coverage.max-document-bytes}") int maxDocumentBytes,
+                       @Value("${coverage.max-stored-bytes}") long maxStoredBytes) {
+        this.documents = new DocumentStore(maxDocuments, maxDocumentBytes, maxStoredBytes);
         this.review = review;
     }
 
@@ -52,9 +56,21 @@ class CoverageController {
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND));
         var claim = parser.claim(original);
         if (CoverageRules.referencesConflict(policy, claim)) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+            throw new ResponseStatusException(UNPROCESSABLE_CONTENT);
         }
         return review.apply(original, policy, claim, rules.assess(policy, claim));
+    }
+
+    @ExceptionHandler({RequestSizeLimit.TooLarge.class, DocumentStore.TooLarge.class})
+    @ResponseStatus(CONTENT_TOO_LARGE)
+    Map<String, String> tooLarge() {
+        return Map.of("code", "SIZE_LIMIT", "error", "Request or document exceeds the configured size limit.");
+    }
+
+    @ExceptionHandler(DocumentStore.Full.class)
+    @ResponseStatus(SERVICE_UNAVAILABLE)
+    Map<String, String> storageFull() {
+        return Map.of("code", "STORAGE_FULL", "error", "Document storage is full. Existing IDs remain available.");
     }
 
     @ExceptionHandler(ReviewFailure.class)
