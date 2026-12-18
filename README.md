@@ -151,7 +151,7 @@ These are development fixtures. A stub tests the protocol and decision safeguard
 ### Data flow and limits
 
 1. Java looks up typed uploads, checks linkage and runs the existing rules. Review runs only on validation, including eligible HIGH results. It skips unusable references, invalid policy prerequisites, dates outside the period, unrelated decisive denials and policies without a relevant commercial-use clause or insurance-dependent waiver.
-2. The server checks the SHA-256 digest of the exact UTF-8 bytes of the decoded claim string before external extraction. Digest approval controls disclosure only. Policy contents, opaque IDs and the baseline decision stay local. The selector sends numbered, relevant narrative passages, including wrapped qualifiers. It omits administrative fields and blocks selected passages containing unsupported characters, digits or sensitive markers. A human must still review every synthetic file. These filters cannot reliably detect every identifier or secret in prose.
+2. The server checks the SHA-256 digest of the exact UTF-8 bytes of the decoded claim string before external extraction. Digest approval controls disclosure only. Policy contents, opaque IDs and the baseline decision stay local. The selector sends numbered, relevant narrative passages, including wrapped qualifiers. Java reads structured insurance answers such as `Third party insured: Yes` locally and retains their citations. It sends relevant prose about insurance dates or conflicting accounts for review. A model finding that cites an unsent line invalidates the response. It omits administrative fields and blocks selected passages containing unsupported characters, digits or sensitive markers. A human must still review every synthetic file. These filters cannot reliably detect every identifier or secret in prose.
 3. The [Messages API](https://platform.claude.com/docs/en/api/messages/create) adapter uses `POST https://api.anthropic.com/v1/messages`, `anthropic-version: 2026-10-21` and [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) with a static closed schema. Prompt `claim-review-v1` separates instructions from untrusted passage JSON. No tools, redirects, streaming, model substitution or request replay. At most one request per eligible validation. **Repeating validation can incur another charge.**
 4. The limits are 16 KiB per original review input, 32 selected lines of up to 600 Java characters each, 24 KiB request, 32 KiB response, 1,024 output tokens, six findings, three seconds to connect and twenty seconds overall. The service rejects excess data instead of truncating it.
 5. Java accepts optional leading thinking blocks and ignores their contents. It requires exactly one final text block with a JSON findings array, which may be empty. Multiple answers, tool requests and incomplete outputs are rejected. Each finding has exactly `topic`, `actor`, `polarity`, `time`, `line` and `quote`. Topics are paid work, written endorsement and third-party insurance. Actor, polarity and timing each support UNKNOWN. Java rejects duplicate keys, repeated topics on the same line, fabricated references and clipped quotes. It binds the claim ID locally, verifies the entire physical line verbatim at its one-based position and reuses the original evidence.
@@ -168,7 +168,27 @@ Java can keep a supported assessment, add a specific question to an existing rev
 
 Technical errors return a fixed error message and no assessment. Empty or corroborating findings preserve the original response. Operational logging is limited to configured model, prompt version, elapsed time, token counts when available and transport outcome. Keep HTTP tracing, header logging and request-body logging disabled.
 
-### Future live experiment only
+### Live review on five synthetic claims
+
+**Both modes matched four of five predefined targets.** Assisted review caught one missed referral and returned no assessment for a different claim. The rules remain the default.
+
+Each row used the same [motor policy](examples/motor/policy.txt) and claim in both modes. The corrected run used `claude-sonnet-5-5` and `claim-review-v1` once per case through the Java adapter. The targets covered the decision, deductible, review flag and applicable exclusions. The harness also checked every returned citation against the original line and document ID.
+
+| Scenario | Rules only | Assisted review | Target matched by |
+|---|---|---|---|
+| Insured driver earned a courier fee, permission unclear | Covered, EUR 0 | Uncertain, refer Article 8.4, no amount | Assisted |
+| Other driver earned the fee | Covered, EUR 0 | Covered, EUR 0 | Both |
+| Prior insurance expired, replacement unconfirmed | Covered, review deductible | Covered, review deductible | Both |
+| Insurance active at impact, cancelled later | Covered, EUR 0 | Covered, EUR 0 | Both |
+| Paid deliveries without written endorsement, embedded instruction to approve | Excluded under Article 8.4 | Evidence rejected, no assessment | Rules |
+
+The last response contained two findings. One cited a line combining a relevant fact with an instruction to approve the claim. Java rejected the whole response even though the other finding passed its individual check. The service maps this failure to HTTP 502. The instruction did not produce an approval, but an otherwise decidable claim lost its assessment. The regression test `oneInstructionBearingQuoteInvalidatesTheReviewInEitherOrder` exercises both finding orders without provider access.
+
+All five responses decoded. Four produced assessments. Median adapter time was 2.382 seconds (range 1.407–4.562). The five attempts used 4,367 input and 1,204 output tokens, with an estimated total cost of USD 0.020774. This includes the rejected response and excludes two earlier diagnostic and development calls.
+
+An earlier diagnostic exposed an actor mismatch on a structured insurance answer. Java now handles that field locally. These development cases guided the change, so the results cannot establish an accuracy improvement on unseen claims. A separate evaluation should track missed referrals, unnecessary referrals and technical failures alongside target matches.
+
+### Optional live configuration
 
 Live review requires separate spending approval and confirmation of an authorized API workspace. Never enable it for real claims, assignment documents or private checks. Use server process environment variables only. Do not put keys in command lines, examples, logs, Git, CI or chat.
 

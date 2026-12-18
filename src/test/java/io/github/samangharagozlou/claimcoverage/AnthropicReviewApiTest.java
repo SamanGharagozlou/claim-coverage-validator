@@ -240,10 +240,10 @@ class AnthropicReviewApiTest {
         var user = root.get("messages").get(0);
         assertEquals("user", user.get("role").asString());
         var data = JSON.readTree(user.get("content").asString());
-        assertEquals(2, data.size());
+        assertEquals(1, data.size());
         assertEquals(7, data.get(0).get("line").asInt());
         assertEquals(LINE, data.get(0).get("text").asString());
-        assertEquals("Third party insured: Yes", data.get(1).get("text").asString());
+        assertFalse(stub.request.contains("Third party insured: Yes"));
         var format = root.get("output_config").get("format");
         assertEquals("json_schema", format.get("type").asString());
         var schema = format.get("schema");

@@ -15,8 +15,10 @@ import static io.github.samangharagozlou.claimcoverage.DocumentStore.Document;
 
 /** Limit disclosure independently of the prompt. Semantic checks are conservative English guards. */
 final class ReviewEvidence {
-    private static final Set<String> NARRATIVE = Set.of("incident facts", "unrecognized",
-            "third-party insurance", "third-party identification");
+    // ClaimParser resolves the structured insurance field locally. A free-text
+    // third-party description can still contain material insurance history.
+    private static final Set<String> NARRATIVE = Set.of(
+            "incident facts", "unrecognized", "third-party identification");
     private static final Pattern LABEL = Pattern.compile("(?i)^(?:description(?: of (?:the )?(?:incident|accident))?|"
             + "incident description|narrative|statement|details|third[- ]party(?: insured)?) *:");
     private static final Pattern SENSITIVE = Pattern.compile("(?i)\\b(?:key|secret|password|token|bearer|credentials?|"
