@@ -124,6 +124,18 @@ class ClaimReviewTest {
     }
 
     @Test
+    void workReferralPreservesAnEvidenceBackedCandidateDespiteAParseIssue() {
+        String body = report + "Incident type: Collision\nPolice report: BAC 0.79‰.";
+        var result = assisted(policy, body, paid(work));
+        assertEquals(UNCERTAIN, result.decision());
+        assertEquals(List.of(new Exclusion("Article 8.3", Status.UNRESOLVED),
+                new Exclusion("Article 8.4", Status.UNRESOLVED)), result.applicableExclusions());
+        assertTrue(result.notes().contains("duplicate or conflicting incident type"));
+        assertNull(result.deductible());
+        assertTrue(result.requiresReview());
+    }
+
+    @Test
     void corroborationCannotChangeDenialOrEndorsement() {
         String line = "I made paid deliveries.";
         for (String permission : List.of("I had no written endorsement.", "I had prior written endorsement.")) {

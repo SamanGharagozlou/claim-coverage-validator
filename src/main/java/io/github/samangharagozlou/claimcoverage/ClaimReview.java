@@ -78,11 +78,11 @@ final class ClaimReview {
 
         var work = workConcerns(claim, findings);
         if (!commercial.isEmpty() && !work.isEmpty()) {
-            return refer(base, work, commercial, !claim.issues().isEmpty());
+            return refer(base, work, commercial);
         }
         if (insurance) {
             var cover = findings.stream().filter(s -> insuranceConcern(claim, s.finding())).toList();
-            if (!cover.isEmpty()) return refer(base, cover, List.of(), false);
+            if (!cover.isEmpty()) return refer(base, cover, List.of());
         }
         return base;
     }
@@ -127,7 +127,7 @@ final class ClaimReview {
         return f.polarity() == Polarity.AFFIRMED ? !claim.has(INSURED) : !claim.has(UNINSURED);
     }
 
-    private static Assessment refer(Assessment base, List<Supported> concerns, List<String> clauses, boolean parseIssue) {
+    private static Assessment refer(Assessment base, List<Supported> concerns, List<String> clauses) {
         var evidence = new ArrayList<>(base.evidence());
         for (var concern : concerns) {
             Evidence source = concern.source();
@@ -137,8 +137,6 @@ final class ClaimReview {
         }
         boolean coverage = !clauses.isEmpty();
         var exclusions = new ArrayList<>(base.applicableExclusions());
-        // A prerequisite failure can carry a placeholder BAC candidate without a BAC allegation.
-        if (parseIssue) exclusions.clear();
         for (String article : clauses) {
             exclusions.removeIf(e -> e.clause().equals(article));
             exclusions.add(new Exclusion(article, Status.UNRESOLVED));

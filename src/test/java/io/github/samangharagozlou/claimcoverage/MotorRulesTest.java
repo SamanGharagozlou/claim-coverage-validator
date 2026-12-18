@@ -534,4 +534,66 @@ class MotorRulesTest {
         assertEquals(List.of(new Exclusion("Article 7.4", Status.UNRESOLVED)), result.applicableExclusions());
         assertTrue(result.requiresReview());
     }
+
+    @Test
+    void repeatedInvalidDatesPreserveTheTwoDistinctProblemsOnceEach() {
+        var result = evaluate("Incident date: 2032-04-31\nIncident date: 2032-02-30");
+        assertEquals(UNCERTAIN, result.decision());
+        assertEquals("Review required. Verify invalid incident date, duplicate or conflicting incident date.",
+                result.notes());
+        assertTrue(result.applicableExclusions().isEmpty());
+        assertEquals(3L, result.evidence().stream().filter(e -> e.field().equals("incident date")).count());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"The driver was never under the influence of drugs.",
+            "I was not driving under the influence of controlled substances.",
+            "The driver wasn't impaired by drugs.", "The driver was never intoxicated."})
+    void explicitNegationDoesNotEstablishImpairment(String statement) {
+        var complete = evaluate(statement);
+        assertEquals(COVERED, complete.decision(), complete.notes());
+        String incomplete = REPORT.replace("Date of accident: 29 February 2032\n", "") + statement;
+        var result = assess(POLICY_TEXT, incomplete);
+        assertEquals(UNCERTAIN, result.decision());
+        assertTrue(result.applicableExclusions().isEmpty());
+        assertEquals("Review required. Verify missing incident date.", result.notes());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"The driver denied being under the influence of drugs.",
+            "The driver was not found to be under the influence of drugs.",
+            "The driver denies being impaired by controlled substances."})
+    void reportedDenialRequiresClarificationWithoutAssertingImpairment(String statement) {
+        var result = evaluate(statement);
+        assertEquals(UNCERTAIN, result.decision());
+        assertTrue(result.requiresReview());
+        assertNull(result.deductible());
+        assertTrue(result.applicableExclusions().isEmpty());
+        assertTrue(result.notes().contains("impairment"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Drug test: Not positive", "Alcohol test: Not positive"})
+    void unclearScreenIsNotAPositiveFinding(String statement) {
+        var result = evaluate(statement);
+        assertEquals(UNCERTAIN, result.decision());
+        assertTrue(result.requiresReview());
+        assertTrue(result.applicableExclusions().isEmpty());
+        assertTrue(result.notes().contains("test result"));
+    }
+
+    @Test
+    void oppositeStatementsInOneClauseCannotCancelEachOther() {
+        var result = evaluate("The driver was never impaired by drugs but was under the influence of drugs.");
+        assertEquals(UNCERTAIN, result.decision());
+        assertTrue(result.requiresReview());
+        assertEquals(List.of(new Exclusion("Article 7.3", Status.UNRESOLVED)), result.applicableExclusions());
+    }
+
+    @Test
+    void negatingDrugImpairmentDoesNotHideAnIndependentAlcoholReading() {
+        var result = evaluate("The driver was never impaired by drugs. The driver's BAC was 0.81‰.");
+        assertEquals(NOT_COVERED, result.decision());
+        assertTrue(result.notes().contains("0.81"));
+    }
 }

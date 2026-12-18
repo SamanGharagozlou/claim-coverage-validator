@@ -1,6 +1,9 @@
 package io.github.samangharagozlou.claimcoverage;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -62,6 +65,75 @@ class MotorApiTest {
             assertTrue(result.evidence().stream().anyMatch(e -> e.sourceType() == source && e.line() == line),
                     "Missing " + source + " line " + line);
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "Incident date | missing incident date",
+            "Policy number | the claim document (missing reference, provide one valid policy number)",
+            "Incident type | whether the incident was a collision",
+            "Damage | damage to the insured vehicle"
+    })
+    void missingPrerequisiteDoesNotImplicateAnExclusion(String field, String reason) throws Exception {
+        String report = Files.readString(Path.of("examples/review/driver.txt"));
+        var result = assess(fixture("policy"), report.replaceFirst("(?m)^" + field + ": .*\\R", ""));
+        assertEquals(UNCERTAIN, result.decision());
+        assertEquals(Confidence.LOW, result.confidence());
+        assertTrue(result.requiresReview());
+        assertNull(result.deductible());
+        assertEquals(List.of(), result.applicableExclusions());
+        assertEquals("Review required. Verify " + reason + ".", result.notes());
+        cited(result, POLICY, 10, 11, 16, 17);
+    }
+
+    @Test
+    void dateProblemsAreReportedOnce() throws Exception {
+        String report = fixture("queue");
+        var invalid = assess(fixture("policy"), report.replace("April 4, 2028", "2028-02-31"));
+        var conflicting = assess(fixture("policy"), report + "Incident date: 2028-03-05");
+        assertEquals("Review required. Verify invalid incident date.", invalid.notes());
+        assertEquals("Review required. Verify duplicate or conflicting incident date.", conflicting.notes());
+        for (var result : List.of(invalid, conflicting)) {
+            assertEquals(UNCERTAIN, result.decision());
+            assertEquals(List.of(), result.applicableExclusions());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Police report: No alcohol or drugs were involved.",
+            "The driver was sober. The other driver's BAC was 0.9‰.", "The other driver was impaired by drugs."})
+    void negativeOrUnrelatedEvidenceDoesNotImplicateTheDriver(String statement) throws Exception {
+        var result = assess(fixture("policy"), fixture("queue").replace("Date of incident: April 4, 2028", statement));
+        assertEquals(UNCERTAIN, result.decision());
+        assertEquals(List.of(), result.applicableExclusions());
+        cited(result, POLICY, 16, 17);
+    }
+
+    @Test
+    void drugEvidenceDoesNotImplicateASeparateAlcoholClause() throws Exception {
+        String policy = fixture("policy").replace(" or under the influence of controlled substances.",
+                ".\n- Article 9.7: Driving under the influence of drugs.");
+        var result = assess(policy, fixture("queue").replace("Date of incident: April 4, 2028", "Drug test: Positive"));
+        assertEquals(List.of(new Exclusion("Article 9.7", Status.UNRESOLVED)), result.applicableExclusions());
+        assertEquals(UNCERTAIN, result.decision());
+        assertNull(result.deductible());
+        cited(result, POLICY, 16, 17, 18);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"The driver's BAC was 0.81‰.", "Police report: BAC 0.81‰.",
+            "The driver had been drinking.", "Drug test: Positive", "The driver was impaired by drugs.",
+            "The driver's BAC was 0.81‰. The driver was impaired by drugs."})
+    void relevantEvidenceKeepsOneUnresolvedCandidateWithoutADate(String indicator) throws Exception {
+        String report = fixture("queue").replace("Date of incident: April 4, 2028", indicator);
+        var result = assess(fixture("policy"), report);
+        assertEquals(UNCERTAIN, result.decision());
+        assertEquals(Confidence.LOW, result.confidence());
+        assertTrue(result.requiresReview());
+        assertNull(result.deductible());
+        assertEquals(List.of(new Exclusion("Article 8.3", Status.UNRESOLVED)), result.applicableExclusions());
+        cited(result, POLICY, 16, 17);
+        cited(result, CLAIM, 3);
     }
 
     @Test

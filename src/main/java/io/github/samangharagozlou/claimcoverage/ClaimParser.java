@@ -19,6 +19,10 @@ final class ClaimParser {
     private static final Pattern MEASUREMENT = pattern("\\b(?:bac|blood alcohol (?:level|concentration|content)"
             + "(?: \\(bac\\))?)(?: (?:reading|level))? *(?:(?:was|of|at|is|measured at|recorded at|:|=) *)?"
             + "(" + DECIMAL + ") *(" + UNIT + ")?(?![\\d\\p{L}]|[.,]\\d)");
+    private static final String DRUG_EFFECT = "(?:under the influence of|impaired by) (?:drugs|controlled substances)";
+    private static final Pattern QUALIFIED_IMPAIRMENT = pattern(
+            "\\b(?:(?<reported>denied being|denies being|not found to be)|not|never|wasn't|weren't|isn't|aren't)"
+            + " (?:driving )?(?:(?<drug>" + DRUG_EFFECT + ")|under the influence of alcohol|intoxicated|drunk)\\b");
     private static final Pattern TIME = pattern("\\b(?:[01]?\\d|2[0-3]):[0-5]\\d\\b");
     private static final Pattern SCREEN = pattern("^(alcohol|drug)\\b([^:]{0,40}): *(.*)");
     private static final Pattern DELIVERY = pattern("\\b(?:paid deliver(?:y|ies)|"
@@ -142,6 +146,9 @@ final class ClaimParser {
                 } else if (outcome.matches("(?:no|none|negative|not detected)\\b.*")) {
                     facts.add(drug ? NO_DRUGS : NO_ALCOHOL);
                     recognized = true;
+                } else if (outcome.matches(".*\\b(?:not|never) positive\\b.*")) {
+                    lines.issues.add(drug ? "the drug test result" : "the alcohol test result");
+                    recognized = true;
                 } else if (outcome.matches(".*\\bpositive\\b.*") && (drug || !MEASUREMENT.matcher(text).find())) {
                     facts.add(drug ? POSITIVE_DRUG_SCREEN : BAC_UNKNOWN);
                     recognized = true;
@@ -182,7 +189,7 @@ final class ClaimParser {
 
     private boolean sentence(String s, boolean summary, Lines lines) {
         boolean recognized = false;
-        if (s.matches(".*\\b(?:passenger(?: seat)?|not (?:the )?driver|not driving|did not drive|"
+        if (s.matches(".*\\b(?:passenger(?: seat)?|not (?:the )?driver|not driving(?! under the influence of )|did not drive|"
                 + "(?:another person|someone else|partner|friend|colleague|spouse) was driving)\\b.*")) {
             facts.add(NON_DRIVER);
             recognized = true;
@@ -223,7 +230,7 @@ final class ClaimParser {
             recognized |= event(s);
             recognized |= use(s);
         }
-        recognized |= alcohol(s, summary);
+        recognized |= impairment(s, summary, lines);
         if (!OTHER_INSURANCE.matcher(s).find()
                 && s.matches(".*\\b(?:allegedly|possibly|suspected|disputed|uncertain|may have|might have)\\b.*")) {
             lines.issues.add("verify tentative incident evidence");
@@ -405,7 +412,7 @@ final class ClaimParser {
         return Subject.UNSPECIFIED;
     }
 
-    private boolean alcohol(String s, boolean summary) {
+    private boolean impairment(String s, boolean summary, Lines lines) {
         boolean matched = false;
         var values = MEASUREMENT.matcher(s);
         int start = 0;
@@ -442,8 +449,18 @@ final class ClaimParser {
             matched = true;
         }
         if (s.matches(".*\\b(?:" + OTHER + "|passenger|another driver)\\b.*")) return matched;
-        if (s.matches(".*\\b(?:no (?:evidence of )?alcohol|not under the influence of alcohol|negative for alcohol|"
-                + "not (?:drunk|intoxicated)|"
+        // Remove only the qualified phrase so independent or contradictory evidence remains visible.
+        var qualified = QUALIFIED_IMPAIRMENT.matcher(s);
+        while (qualified.find()) {
+            matched = true;
+            if (qualified.group("reported") != null) {
+                lines.issues.add("the reported impairment statement");
+            } else {
+                facts.add(qualified.group("drug") != null ? NO_DRUGS : NO_ALCOHOL);
+            }
+        }
+        s = qualified.replaceAll(" ");
+        if (s.matches(".*\\b(?:no (?:evidence of )?alcohol|negative for alcohol|"
                 + "alcohol (?:test )?(?:was )?negative|sober|did not consume alcohol)\\b.*")) {
             facts.add(NO_ALCOHOL);
             matched = true;
@@ -453,10 +470,10 @@ final class ClaimParser {
             matched = true;
         }
         if (s.matches(".*\\b(?:no (?:alcohol or )?(?:drugs|controlled substances)|negative for (?:alcohol and )?drugs|"
-                + "not (?:under the influence of|impaired by) (?:drugs|controlled substances)|drug test (?:was )?negative)\\b.*")) {
+                + "drug test (?:was )?negative)\\b.*")) {
             facts.add(NO_DRUGS);
             matched = true;
-        } else if (s.matches(".*\\b(?:under the influence of|impaired by) (?:drugs|controlled substances)\\b.*")) {
+        } else if (s.matches(".*\\b" + DRUG_EFFECT + "\\b.*")) {
             facts.add(DRUGS);
             matched = true;
         }
