@@ -14,6 +14,35 @@ CLAIM_REVIEW_MODE=off java -jar target/claim-coverage-validator-0.0.1-SNAPSHOT.j
 
 Use synthetic documents only. The API has no authentication. A concurrent in-memory map stores the original text under a fresh opaque ID per upload, even for the same policy number. **Restarting discards every document.** The application sets no limit on stored document count or total retained text and never evicts uploads. Repeated or large uploads can exhaust the JVM heap.
 
+## Evaluate paired claims
+
+With JDK 21, Git and Python 3.10+ on macOS or Linux, run from the project root.
+
+```sh
+python3 -B evaluation/run.py
+```
+
+This optional standard-library client runs a clean Maven verification, starts a temporary copy of the packaged service on a random loopback port and stops it on exit. It disables model review and removes the provider key from child processes. Maven may download dependencies. The Java service runs independently of Python.
+
+The default development suite sends 12 synthetic assessments through all three endpoints. Each pair changes one fact. For example, at 0.55‰ a strict limit of `> 0.55‰` allows coverage while `>= 0.55‰` excludes it. In another pair, both reports are covered, but unknown insurance leaves the deductible open for review and explicit lack of insurance retains EUR 247.35.
+
+| Suite | Paired changes |
+|---|---|
+| Development | Threshold operator, period end, insurance status, belongings, missing date, driver performing paid work |
+| Reserved | Endorsement, identification, timing of cancellation or expiry, track permission, irrelevant file code, impairment negation |
+
+```sh
+python3 -B evaluation/test_run.py
+python3 -B evaluation/run.py --suite reserved --preview
+python3 -B evaluation/run.py --suite reserved
+```
+
+The first command tests the scorer offline. The preview prints the invented inputs, rationale and targets without starting Java. Review [the cases](evaluation/cases.py) before running the reserved suite. Save the first output with its Git revision, working tree status and SHA-256 digests. Once a result informs a change, treat that pair as regression evidence. These small, authored examples measure specific behaviors. They cannot estimate accuracy on real claims.
+
+**Reading the output.** A complete match requires the decision, review flag, confidence, grant, exact exclusions, EUR amount or null, nonblank notes and specified review cues. Every citation must resolve to the uploaded ID, source, physical line and verbatim text. All substantive lines of these minimal documents must be cited. This checks traceability. A reviewer still needs to judge whether the reasoning follows from those lines.
+
+Failures remain in the denominator of all 12 attempts. Diagnostic counts use completed assessments. A false approval grants full or partial coverage when denial or uncertainty was expected. A false denial rejects expected full or partial coverage. Other decision mismatches, including full versus partial, appear in the case output. Waiver errors compare zero with nonzero or unresolved amounts on granted claims. The blank-input HTTP 400 check is separate. Any miss, technical failure or failed input check returns a nonzero exit code.
+
 ## Change one policy term
 
 From another terminal at the project root, run these commands with curl and jq. The [claim](examples/claim.txt) reports the policyholder's BAC as 0.80. Only the threshold in the [policy](examples/policy.txt) changes.
