@@ -28,6 +28,7 @@ import static io.github.samangharagozlou.claimcoverage.Assessment.Decision.*;
 import static io.github.samangharagozlou.claimcoverage.Assessment.Source.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -53,6 +54,26 @@ class CoverageApiTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
+
+    @Test
+    void servesLocalEvidenceViewer() throws Exception {
+        for (String file : List.of("review.html", "review.css", "review.js")) {
+            var response = mvc.perform(get("/" + file)).andExpect(status().isOk()).andReturn().getResponse();
+            assertArrayEquals(Files.readAllBytes(Path.of("src/main/resources/static", file)),
+                    response.getContentAsByteArray());
+        }
+    }
+
+    @Test
+    void viewerUsesThePublishedSyntheticMotorExamples() throws Exception {
+        var response = mvc.perform(get("/review-examples.json")).andExpect(status().isOk()).andReturn().getResponse();
+        var examples = json.readTree(response.getContentAsByteArray());
+        var names = List.of("policy", "queue", "bollard", "session", "mixed");
+        assertEquals(names.size(), examples.size());
+        for (String name : names) {
+            assertEquals(Files.readString(Path.of("examples/motor", name + ".txt")), examples.get(name).asString());
+        }
+    }
 
     @Test
     void publishedExamplesMatchCompleteResponsesAndReplay() throws Exception {

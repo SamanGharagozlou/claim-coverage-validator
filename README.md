@@ -14,6 +14,19 @@ CLAIM_REVIEW_MODE=off java -jar target/claim-coverage-validator-0.0.1-SNAPSHOT.j
 
 Use synthetic documents only. The API has no authentication. A concurrent in-memory map stores the original text under a fresh opaque ID per upload, even for the same policy number. **Restarting discards every document.** The application sets no limit on stored document count or total retained text and never evicts uploads. Repeated or large uploads can exhaust the JVM heap.
 
+## Review the evidence
+
+Start the service with `CLAIM_REVIEW_MODE=off` as shown above and open
+[the local viewer](http://127.0.0.1:8080/review.html). No frontend build or credentials are needed.
+The page submits both texts to the same three REST endpoints only when you select **Assess coverage**.
+Use synthetic inputs. The page has no control over provider settings on a separately configured server.
+
+1. Choose **Ferry queue collision** and assess. Select **Special conditions** directly in the decision rationale to inspect the two original policy lines behind the waiver.
+2. Select **Claim**, then **Edit**. Change `Third party insured: Yes` to `Third party insured: Unknown`. Reassess and select **Compare with previous result**. The comparison shows the edited line beside both results. Coverage stays in place while the deductible changes from €0.00 to unresolved and requires review.
+3. Choose **Recreational track day** and assess. Inspect Article 8.2 and the claim facts together. A citation can provide context. The decision and exclusion statuses say how the rules used it.
+
+Java makes the decision. The viewer checks each citation's document ID, source, line number and exact quote before showing a result. It cannot verify the interpretation of a quote. Editing hides the current result. The previous successful assessment is available for comparison after reassessment. Changing examples clears that history. Each run creates new in-memory uploads that remain on the server until restart.
+
 ## Evaluate paired claims
 
 With JDK 21, Git and Python 3.10+ on macOS or Linux, run from the project root.
