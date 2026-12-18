@@ -1,0 +1,10 @@
+**
+!mvnw
+!pom.xml
+!.mvn/wrapper/maven-wrapper.properties
+!src/main/java/io/github/samangharagozlou/claimcoverage/*.java
+!src/main/resources/application.properties
+!src/main/resources/static/review.html
+!src/main/resources/static/review.css
+!src/main/resources/static/review.js
+!src/main/resources/static/review-examples.json

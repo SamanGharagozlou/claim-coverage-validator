@@ -2,7 +2,21 @@
 
 This Java 21 service assesses English motor collision reports against submitted policy terms. A deterministic parser extracts facts and original source lines. Java rules evaluate coverage, exclusions and the deductible. The examples below use invented documents.
 
-## Run locally
+## Quick start with Docker Compose
+
+Run this command from the repository root with Docker running. The first build downloads a JDK, runtime image and Maven dependencies.
+
+```sh
+docker compose up --build -d
+```
+
+Open [the viewer](http://127.0.0.1:8080/review.html) when startup completes. Select **Ferry queue collision** and **Assess coverage**. Expect `COVERED` with a €0.00 deductible. The API and viewer use the same port. Stop any previous local instance first.
+
+To check the container, run `python3 -B evaluation/check_container.py` with Python 3.10+ and the default limits. It waits for the viewer, checks an oversized upload, then runs the 12 development cases and a blank-input check. The checks use synthetic documents and consume upload capacity. Stop the service and clear its in-memory data with `docker compose down`.
+
+The image runs as a non-root user. Compose maps port 8080 to host loopback, uses a read-only root filesystem and provides temporary space under /tmp. Inside the container the service listens on all interfaces so port forwarding works. Containers on the same network can reach it. Model review is off. Keep the optional assisted path on the native loopback setup below.
+
+## Run locally with Java
 
 Use JDK 21. The wrapper downloads Maven 3.10.3 and the project uses Spring Boot 4.2.0.
 
@@ -12,7 +26,24 @@ Use JDK 21. The wrapper downloads Maven 3.10.3 and the project uses Spring Boot 
 CLAIM_REVIEW_MODE=off java -jar target/claim-coverage-validator-0.0.1-SNAPSHOT.jar --server.address=127.0.0.1
 ```
 
-Use synthetic documents only. The API has no authentication. A concurrent in-memory map stores the original text under a fresh opaque ID per upload, even for the same policy number. **Restarting discards every document.** The application sets no limit on stored document count or total retained text and never evicts uploads. Repeated or large uploads can exhaust the JVM heap.
+Use synthetic documents only. The API has no authentication. **Restarting discards every upload.**
+
+## Limits and failure behavior
+
+| Environment variable | Default | Scope |
+|---|---:|---|
+| `MAX_REQUEST_BYTES` | 262144 | Raw JSON per request, including escapes and whitespace |
+| `MAX_DOCUMENT_BYTES` | 65536 | Decoded UTF-8 bytes per uploaded document |
+| `MAX_DOCUMENTS` | 1024 | Policy and claim uploads combined |
+| `MAX_STORED_BYTES` | 16777216 | Total retained document text in UTF-8 bytes |
+
+Set these positive integers in the Java process environment or in the Compose service's environment. The total must allow at least one maximum-size document. Optional external review has its own smaller limits.
+
+- **413** with code `SIZE_LIMIT` rejects oversized JSON or text. The service reads at most one byte past the body limit before JSON parsing, including for chunked input.
+- **503** with code `STORAGE_FULL` rejects a new upload when either storage limit would be exceeded. Existing IDs still work. Retrying the same request cannot free space. Reduce the upload if only the remaining byte budget is too small, or restart the local service when the current uploads are no longer needed.
+- Each successful upload gets a fresh ID. The count and byte checks share a lock with insertion, so concurrent writers cannot both take the last slot. The lock is released before parsing or review. Two separate uploads are independent. If the second fails, the first is still retained.
+
+These are per-process demo limits. Text bytes exclude JVM overhead, concurrent request buffers and parsing work. A multi-instance design would use authenticated tenant-scoped IDs, durable versioned storage, transactional quotas and an explicit retention policy. Monitor rejected uploads separately from uncertain insurance decisions.
 
 ## Review the evidence
 

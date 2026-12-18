@@ -15,3 +15,17 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: ./mvnw -B clean verify
+      - run: python3 -B evaluation/test_run.py
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker compose up --build -d
+      - run: python3 -B evaluation/check_container.py
+      - if: failure()
+        run: docker compose logs validator
+      - if: always()
+        run: docker compose down
