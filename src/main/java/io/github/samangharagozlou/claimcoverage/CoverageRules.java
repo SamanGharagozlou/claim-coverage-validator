@@ -100,35 +100,54 @@ final class CoverageRules {
                 && !policy.reference().equals(claim.reference());
     }
 
+    private static void documentIssues(List<String> issues, String document, String reference, List<String> parsed) {
+        if (reference != null) {
+            issues.addAll(parsed);
+            return;
+        }
+        String reason = "invalid reference";
+        for (String issue : parsed) {
+            switch (issue) {
+                case "missing policy number" -> reason = "missing reference";
+                case "duplicate or conflicting policy number" -> reason = issue;
+                default -> issues.add(issue);
+            }
+        }
+        issues.add("the " + document + " document (" + reason + ", provide one valid policy number)");
+    }
+
+    // Keep a parser diagnosis when available, with a fallback for directly constructed inputs.
+    private static void missingField(List<String> issues, String field) {
+        if (!issues.contains("missing " + field) && !issues.contains("invalid " + field)
+                && !issues.contains("duplicate or conflicting " + field)) issues.add("missing " + field);
+    }
+
     private static List<String> prerequisites(Policy policy, Claim claim) {
         var issues = new ArrayList<String>();
-        if (policy.reference() == null) issues.add("the policy document (provide one valid policy number)");
-        if (claim.reference() == null) issues.add("the claim document (provide one valid policy number)");
+        documentIssues(issues, "policy", policy.reference(), policy.issues());
+        documentIssues(issues, "claim", claim.reference(), claim.issues());
         if (referencesConflict(policy, claim)) issues.add("the policy numbers (select matching documents)");
-        issues.addAll(policy.issues());
-        issues.addAll(claim.issues());
 
         Period period = policy.period();
         if (period == null || period.start() == null || period.end() == null) {
-            issues.add("coverage period");
+            missingField(issues, "coverage period");
         } else if (period.start().isAfter(period.end())) {
             issues.add("reversed coverage period");
         }
         if (policy.grant() == null || policy.grant().isBlank()) issues.add("collision grant");
-        if (policy.deductible() == null) issues.add("deductible");
+        if (policy.deductible() == null) missingField(issues, "deductible");
         if (policy.exclusion() != null && !policy.exclusion().supported()) issues.add("BAC exclusion");
-        if (claim.incidentDate() == null) issues.add("incident date");
+        if (claim.incidentDate() == null) missingField(issues, "incident date");
         if (claim.incidentType() != IncidentType.COLLISION) issues.add("whether the incident was a collision");
         if (claim.damagedProperty() != DamagedProperty.INSURED_VEHICLE) issues.add("damage to the insured vehicle");
-        return issues;
+        return issues.stream().distinct().toList();
     }
 
     Assessment assess(Policy policy, Claim claim) {
         var evidence = Stream.concat(policy.evidence().stream(), claim.evidence().stream()).toList();
         List<String> issues = prerequisites(policy, claim);
         if (!issues.isEmpty()) {
-            var candidates = policy.exclusion() == null ? List.<Exclusion>of()
-                    : List.of(new Exclusion(policy.exclusion().clause(), Status.UNRESOLVED));
+            var candidates = ExclusionRules.impairmentCandidates(policy, claim);
             return new Assessment(UNCERTAIN, policy.grant(), candidates, null, evidence, Confidence.LOW,
                     "Review required. Verify " + String.join(", ", issues) + ".", true);
         }

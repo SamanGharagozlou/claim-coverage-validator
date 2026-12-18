@@ -2,6 +2,7 @@ package io.github.samangharagozlou.claimcoverage;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -25,6 +26,34 @@ final class ExclusionRules {
         this.claim = claim;
     }
 
+    // Until prerequisites are established, retain relevant measurements without deciding the threshold.
+    static List<Exclusion> impairmentCandidates(Policy policy, Claim claim) {
+        var candidates = new LinkedHashSet<String>();
+        var bac = policy.exclusion();
+        if (bac != null && bac.supported() && hasBacIndicator(claim)) {
+            candidates.add(bac.clause());
+        }
+        var terms = policy.clauses();
+        if (terms.containsKey(Rule.DRUGS) && (claim.has(DRUGS) || claim.has(POSITIVE_DRUG_SCREEN))) {
+            candidates.add(terms.get(Rule.DRUGS));
+        }
+        if (terms.containsKey(Rule.IMPAIRMENT) && (claim.has(IMPAIRED) || possibleImpairment(claim))) {
+            candidates.add(terms.get(Rule.IMPAIRMENT));
+        }
+        return candidates.stream().map(clause -> new Exclusion(clause, UNRESOLVED)).toList();
+    }
+
+    private static boolean hasBacIndicator(Claim claim) {
+        // A third-party reading alone leaves the driver's measurement open unless explicitly cleared.
+        return claim.has(IMPAIRED) || claim.has(BAC_UNKNOWN)
+                || claim.readings().stream().anyMatch(r -> r.subject() != Subject.THIRD_PARTY || !claim.has(NO_ALCOHOL));
+    }
+
+    private static boolean possibleImpairment(Claim claim) {
+        return claim.has(BAC_UNKNOWN) || claim.readings().stream()
+                .anyMatch(r -> r.subject() != Subject.THIRD_PARTY && r.value().signum() > 0);
+    }
+
     static Evaluation evaluate(Policy policy, Claim claim) {
         var rules = new ExclusionRules(claim);
         if (policy.exclusion() != null) rules.alcohol(policy.exclusion());
@@ -41,8 +70,7 @@ final class ExclusionRules {
         String impairment = terms.get(Rule.IMPAIRMENT);
         if (impairment != null && claim.has(IMPAIRED) && claim.has(NON_DRIVER)) {
             rules.record(impairment, UNRESOLVED, "verify whether the impaired person was driving");
-        } else if (impairment != null && !claim.has(IMPAIRED) && (claim.has(BAC_UNKNOWN) || claim.readings().stream()
-                .anyMatch(r -> r.subject() != Subject.THIRD_PARTY && r.value().signum() > 0))) {
+        } else if (impairment != null && !claim.has(IMPAIRED) && possibleImpairment(claim)) {
             rules.record(impairment, UNRESOLVED, "verify impairment because the policy supplies no numeric limit");
         } else {
             rules.check(impairment, IMPAIRED, NO_ALCOHOL, "driver impairment by alcohol");
@@ -120,8 +148,7 @@ final class ExclusionRules {
         List<Reading> readings = claim.readings().stream().filter(r -> r.subject() != Subject.THIRD_PARTY).toList();
         String article = term.clause();
         if (readings.isEmpty()) {
-            if (claim.has(IMPAIRED) || claim.has(BAC_UNKNOWN)
-                    || !claim.readings().isEmpty() && !claim.has(NO_ALCOHOL)) {
+            if (hasBacIndicator(claim)) {
                 record(article, UNRESOLVED, "missing policyholder BAC or unclear driver measurement");
             } else if (claim.has(NO_ALCOHOL)) {
                 reasons.add("The report explicitly denies alcohol involvement.");
