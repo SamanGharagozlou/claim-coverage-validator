@@ -39,10 +39,26 @@ final class ClaimParser {
             "\\b(?:paid|paying|payment|commercial|taxi|hire|reward|deliver\\w*|endorsement)\\b");
     private static final Pattern DENIED_SERVICE = pattern(
             "\\b(?:not|never|wasn't|weren't|didn't) (?:carry(?:ing)? paying passengers"
-            + "|(?:operate|operating|run|running|providing) (?:a )?taxi service)\\b");
+            + "|(?:operate|operating|run|running|providing) (?:a )?taxi service"
+            + "|(?:(?:use|used|using) (?:the |my |our )?(?:vehicle|car)|(?:being )?used) for hire(?: or reward)?)\\b");
+    private static final String CONTEST = "(?:an? |the )?(?:race|(?:speed|time) trial|competitive event|"
+            + "competition|racing competition)";
+    private static final Pattern DENIED_EVENT = pattern(
+            "\\b(?:non[- ]?competitive|no racing|no competition|without competition"
+            + "|(?:not|never|wasn't|weren't|didn't) (?:(?:(?:participate|participating|participated|involved"
+            + "|competing|competed|racing) in |in |enter(?:ed)? )?" + CONTEST + "|competitive|racing))\\b");
+    private static final Pattern PARTICIPATION = pattern(
+            "\\b(?:(?:participated in|participating in|entered|competing in|during|in) " + CONTEST
+            + "|i was racing|the event was competitive)\\b");
     private static final String INCIDENT = "(?:the )?(?:impact|accident|collision|incident)";
+    private static final String AT_INCIDENT = " (?:at (?:the time of )?|on )" + INCIDENT + "\\b";
+    private static final Pattern INACTIVE_AT_INCIDENT = pattern(
+            "\\b(?:not (?:active|valid|in force)|inactive|invalid)" + AT_INCIDENT);
+    private static final Pattern ACTIVE_REPLACEMENT = pattern(
+            "\\breplacement (?:policy|cover(?:age)?|insurance) (?:was |is )?(?:active|valid|in force)"
+            + "(?:$|" + AT_INCIDENT + ")");
     private static final Pattern OTHER_INSURANCE = pattern("\\b" + OTHER + "(?:'s)? "
-            + "(?:(?:was|is|has been|had|has|provided|previously|formerly|a|the|not|no|valid|proof of|"
+            + "(?:(?:was|is|wasn't|isn't|has been|had|has|provided|previously|formerly|a|the|not|no|valid|proof of|"
             + "identified and|replacement) ){0,6}"
             + "(?:insured|uninsured|insurance|policy|cover(?:age)?)\\b");
     private static final Pattern FIELD = pattern("^(?:description(?: of (?:incident|accident|the incident))?|"
@@ -291,13 +307,16 @@ final class ClaimParser {
                 + "do not know|don't know|unsure|cannot confirm|whether|may have|might have|disputed|"
                 + "not (?:been )?(?:verified|confirmed))\\b.*")) return;
 
+        detail = detail.replaceAll("\\b(?:wasn't|weren't|isn't|aren't)\\b", "not");
+        // An inactive policy challenges a waiver without ruling out other insurance.
+        boolean replacement = ACTIVE_REPLACEMENT.matcher(detail).find();
+        if (!replacement && INACTIVE_AT_INCIDENT.matcher(detail).find()) facts.add(INACTIVE_POLICY_AT_INCIDENT);
         boolean endedBefore = detail.matches(".*\\b(?:expired|lapsed|ended|cancelled) (?:before|prior to) "
                 + INCIDENT + "\\b.*");
         boolean absent = detail.matches(".*\\b(?:uninsured|not insured|no (?:valid |active |current )?insurance)\\b.*")
                 || endedBefore && detail.matches(".*\\bno (?:other|replacement) (?:insurance|cover(?:age)?|policy)\\b.*");
-        boolean active = detail.matches(".*\\b(?<!not )(?:active|valid|in force|insured) (?:at (?:the time of )?|on )"
-                + INCIDENT + "\\b.*")
-                || detail.matches(".*\\breplacement (?:policy|cover(?:age)?|insurance) (?:was |is )?(?:active|valid|in force)");
+        boolean active = replacement
+                || detail.matches(".*\\b(?<!not )(?:active|valid|in force|insured)" + AT_INCIDENT + ".*");
         if (absent) facts.add(UNINSURED);
         if (active) facts.add(INSURED);
         if (absent || active) return;
@@ -317,18 +336,16 @@ final class ClaimParser {
         boolean track = s.matches(".*\\b(?:track[- ]day|track session|circuit session)\\b.*");
         boolean circuit = s.matches(".*\\b(?:race ?track|circuit|closed track|raceway)\\b.*");
         if (s.matches(".*\\bclosed (?:track|circuit)\\b.*")) facts.add(CLOSED_CIRCUIT);
-        boolean noncompetitive = s.matches(".*\\b(?:non[- ]?competitive|not (?:competitive|racing)"
-                + "|no racing|no competition|without competition|not (?:(?:participate|participating|involved|competing) in |enter )?"
-                + "(?:a |the )?(?:race|competition|competitive event|(?:speed|time) trial))\\b.*");
+        // A denial qualifies its own mention. Keep separate participation evidence for conflict review.
+        var denied = DENIED_EVENT.matcher(s);
+        boolean noncompetitive = denied.find();
+        boolean competitive = PARTICIPATION.matcher(noncompetitive ? denied.replaceAll(" ") : s).find();
         boolean untimed = s.matches(".*\\b(?:untimed|not timed|no (?:lap )?(?:timing|times)|without timing)\\b.*");
-        boolean competitive = s.matches(".*\\b(?:participated in|participating in|entered|competing in|during|in) "
-                + "(?:an? |the )?(?:race|(?:speed|time) trial|competitive event|competition|racing competition)\\b.*"
-                + "|.*\\b(?:i was racing|the event was competitive)\\b.*");
         if (track) facts.add(TRACK);
         if (circuit) facts.add(CIRCUIT);
         if (noncompetitive) facts.add(NONCOMPETITIVE);
         if (untimed) facts.add(UNTIMED);
-        if (competitive && !noncompetitive) facts.add(COMPETITIVE);
+        if (competitive) facts.add(COMPETITIVE);
         return track || circuit || noncompetitive || untimed || competitive;
     }
 

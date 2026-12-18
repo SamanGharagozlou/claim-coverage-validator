@@ -38,7 +38,10 @@ final class DeductibleRules {
 
         if (!noFault) missing.add("policyholder fault");
         if (waiver.requiresIdentification() && !claim.has(IDENTIFIED)) missing.add("third-party identification");
-        if (waiver.requiresInsurance() && !claim.has(INSURED)) missing.add("third-party insurance");
+        if (waiver.requiresInsurance()) {
+            if (!claim.has(INSURED)) missing.add("third-party insurance");
+            else if (claim.has(INACTIVE_POLICY_AT_INCIDENT)) missing.add("conflicting insurance validity at impact");
+        }
         if (!missing.isEmpty()) return unresolved(label, missing);
 
         String basis = inferred ? " No fault inferred from a stationary vehicle hit from behind and the other driver's admission."

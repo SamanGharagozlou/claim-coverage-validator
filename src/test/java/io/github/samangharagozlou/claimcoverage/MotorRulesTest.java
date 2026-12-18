@@ -372,6 +372,32 @@ class MotorRulesTest {
         assertEquals(UNCERTAIN, evaluate("The driver was intoxicated during the collision. His BAC was not recorded.").decision());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"I was not in a race.", "I wasn't in a race.", "I was never in a race.",
+            "I was not racing in a race.",
+            "I never participated in a race.", "I was not in a speed trial.", "I didn't enter a time trial."})
+    void deniedParticipationCannotTriggerTheCompetitionExclusion(String statement) {
+        var result = evaluate(statement);
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertTrue(result.applicableExclusions().isEmpty());
+        assertFalse(result.requiresReview());
+    }
+
+    @Test
+    void directParticipationStillTriggersTheCompetitionExclusion() {
+        var result = evaluate("I was in a race.");
+        assertEquals(NOT_COVERED, result.decision(), result.notes());
+        assertEquals(List.of(new Exclusion("Article 7.2", Status.APPLIED)), result.applicableExclusions());
+    }
+
+    @Test
+    void aDenialCannotHideAnotherMentionOfParticipation() {
+        var result = evaluate("I was not in a race but participated in a race.");
+        assertEquals(UNCERTAIN, result.decision(), result.notes());
+        assertTrue(result.requiresReview());
+        assertEquals(List.of(new Exclusion("Article 7.2", Status.UNRESOLVED)), result.applicableExclusions());
+    }
+
     @Test
     void competingAndRecreationalUseInOneReportNeedsReview() {
         var result = evaluate("The session was non-competitive but I participated in a race.");
@@ -436,10 +462,24 @@ class MotorRulesTest {
     private static final String NO_FAULT_REPORT = REPORT + "I was not at fault.\nThird party identified: Yes\n";
 
     @ParameterizedTest
+    @ValueSource(strings = {"The other driver's insurance was not active at impact.",
+            "The other driver's policy wasn't valid at the time of the collision.",
+            "The other driver's coverage was not in force on the incident date."})
+    void aPositiveInsuranceFieldCannotOverrideDisputedValidityAtImpact(String detail) {
+        var result = assess(SECOND_POLICY, NO_FAULT_REPORT + "Third party insured: Yes\n" + detail);
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertTrue(result.requiresReview(), result.notes());
+        assertNull(result.deductible());
+        assertTrue(result.notes().contains("insurance"));
+        assertTrue(result.evidence().stream().anyMatch(e -> e.sourceType() == CLAIM && e.quote().equals(detail)));
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"Third party: identified, insured by Northwind, but the policy expired before impact.",
             "Third party: identified, insured by Northwind, but replacement cover is unknown.",
             "Third party: identified, insured by Northwind, policy expired.",
             "The other driver was previously insured by Northwind.",
+            "The other driver's policy wasn't valid at impact.",
             "The other driver was insured with Northwind but the policy lapsed before the collision.",
             "The other driver was insured by Northwind, but I do not know whether coverage was active.",
             "The other driver was insured by Northwind, but validity at impact is uncertain.",
@@ -466,6 +506,7 @@ class MotorRulesTest {
     @ValueSource(strings = {"Third party: identified, insured with Northwind, active at impact and expired later.",
             "The other driver was insured with Northwind and the policy expired after the collision.",
             "Third party: identified, old policy expired before impact but a replacement policy was active at impact.",
+            "Third party: identified, old policy was not active at impact but replacement cover was valid at impact.",
             "The other driver had a replacement policy in force at the time of the accident.",
             "The other driver was identified and insured."})
     void validInsuranceAtImpactPermitsWaiver(String detail) {
@@ -480,6 +521,7 @@ class MotorRulesTest {
             + "and the driver had no other insurance.", "Third party: identified, no insurance at impact.",
             "The other driver was uninsured at the time of the collision.",
             "The other driver was not insured at impact.",
+            "The other driver wasn't insured at impact.",
             "Third party: identified, formerly insured with Northwind but no current insurance."})
     void confirmedAbsenceOfCurrentInsuranceRetainsDeductible(String detail) {
         var result = assess(SECOND_POLICY, NO_FAULT_REPORT + detail);
@@ -501,6 +543,9 @@ class MotorRulesTest {
     @ValueSource(strings = {
             "I was not carrying paying passengers.",
             "I wasn't operating a taxi service.",
+            "I was not using my vehicle for hire.",
+            "I didn't use the car for hire or reward.",
+            "My car was not being used for hire.",
             "I was not using the car for commercial purposes.",
             "I made paid deliveries last year.",
             "I previously carried paying passengers.",
@@ -510,6 +555,15 @@ class MotorRulesTest {
         var result = evaluate(context + " I had no written endorsement.");
         assertEquals(COVERED, result.decision(), result.notes());
         assertTrue(result.applicableExclusions().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I was using my vehicle for hire.",
+            "I was not using my car for hire but was making paid deliveries."})
+    void affirmativePaidUseStillRequiresPermission(String activity) {
+        var result = evaluate(activity + " I had no written endorsement.");
+        assertEquals(NOT_COVERED, result.decision(), result.notes());
+        assertEquals(List.of(new Exclusion("Article 7.4", Status.APPLIED)), result.applicableExclusions());
     }
 
     @Test
