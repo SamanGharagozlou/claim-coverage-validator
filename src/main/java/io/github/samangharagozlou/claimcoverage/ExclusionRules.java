@@ -130,6 +130,8 @@ final class ExclusionRules {
             else if (!clauses.containsKey(Rule.COMPETITION) && !claim.has(CLOSED_CIRCUIT)) {
                 record(competition, UNRESOLVED, "verify whether the venue was a closed circuit");
             } else record(competition, APPLIED, "participation in competition");
+        } else if (competition != null && claim.has(PARTICIPATION_UNCLEAR)) {
+            record(competition, UNRESOLVED, "verify whether the insured driver participated in the event");
         } else if ((claim.has(TRACK) || claim.has(CIRCUIT)) && (competition != null || permit != null)) {
             if (permit != null && claim.has(NONCOMPETITIVE) && !claim.has(COMPETITIVE)) {
                 reasons.add(permit + " expressly permits noncompetitive sessions.");
