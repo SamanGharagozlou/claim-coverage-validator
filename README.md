@@ -1,5 +1,7 @@
 # Claim Coverage Validator
 
+[![Verify on main](https://github.com/SamanGharagozlou/claim-coverage-validator/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/SamanGharagozlou/claim-coverage-validator/actions/workflows/verify.yml?query=branch%3Amain)
+
 A collision can be covered even when the deductible is still in dispute. This Java 21 and Spring Boot service evaluates a motor policy and claim together, explains the decision and links each citation to the original text.
 
 The REST API and browser viewer run locally without an API key. Use synthetic documents. The service has no authentication and clears all uploads on restart.
@@ -32,6 +34,8 @@ Try `No` instead. A confirmed uninsured third party defeats this waiver and the 
 | [Vehicle and belongings](examples/motor/mixed.txt) | `PARTIAL` | Article 8.5 excludes belongings. The vehicle remains covered. |
 
 All four use the [same policy](examples/motor/policy.txt). Stop the container and clear its uploads with `docker compose down`.
+
+To test your own policy and three claims without committing the files, follow the [local sample check](docs/evaluation.md#optional-private-check).
 
 ## How an assessment works
 
@@ -80,4 +84,4 @@ Python 3.10+ is optional. Run these checks from the repository root on macOS or 
 | `python3 -B evaluation/run.py --suite reserved` | A separate 12-case regression suite on a temporary server |
 | `python3 -B evaluation/check_container.py` | The running Compose service, viewer, input limits and development scenarios |
 
-The [verified build at 49b2bfc](https://github.com/SamanGharagozlou/claim-coverage-validator/actions/runs/50348593088) passed 467 Java tests, 9 Python tests and 12 of 12 container scenarios. The container scenarios reuse the development suite. These [regression checks](docs/evaluation.md) cannot establish real-world accuracy.
+[The build for `f9dceae`](https://github.com/SamanGharagozlou/claim-coverage-validator/actions/runs/50463498655) passed all 484 Java tests and 9 Python tests. All 12 container scenarios matched their expected outcomes. The container scenarios reuse the development suite. These [regression checks](docs/evaluation.md) cannot establish real-world accuracy.
