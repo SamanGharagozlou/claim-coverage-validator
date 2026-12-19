@@ -35,7 +35,7 @@ For the [ferry queue report](../examples/motor/queue.txt), hold the incident and
 | Unknown | COVERED | Unresolved | Yes |
 | Yes, with a separate statement that the policy was inactive at impact | COVERED | Unresolved | Yes |
 
-For a different boundary, compare “I was in a race” with “I was not in a race” under a race exclusion. A denial applies to that activity. A separate affirmative statement about participation remains visible, and conflicting evidence calls for review. The [motor rule tests](../src/test/java/io/github/samangharagozlou/claimcoverage/MotorRulesTest.java) also cover negated use for hire, independent paid deliveries and replacement insurance.
+For a different boundary, compare “I was in a race” with “I was not in a race” under a race exclusion. A denial applies to that activity. Watching a friend participate does not establish that the driver competed. A race reference without a clear participant, such as “Someone was in a race”, needs review when the exclusion applies to participation. A separate affirmative statement about participation remains visible, and conflicting evidence calls for review. The [motor rule tests](../src/test/java/io/github/samangharagozlou/claimcoverage/MotorRulesTest.java) also cover negated use for hire, independent paid deliveries and replacement insurance.
 
 ## Supported text
 

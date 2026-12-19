@@ -374,7 +374,9 @@ class MotorRulesTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"I was not in a race.", "I wasn't in a race.", "I was never in a race.",
-            "I was not racing in a race.",
+            "I was not racing in a race.", "I did not take part in a race.",
+            "I was not taking part in a race.", "I had never taken part in a race.",
+            "I didn't take part in a speed trial.", "I never took part in the competition.",
             "I never participated in a race.", "I was not in a speed trial.", "I didn't enter a time trial."})
     void deniedParticipationCannotTriggerTheCompetitionExclusion(String statement) {
         var result = evaluate(statement);
@@ -383,19 +385,48 @@ class MotorRulesTest {
         assertFalse(result.requiresReview());
     }
 
-    @Test
-    void directParticipationStillTriggersTheCompetitionExclusion() {
-        var result = evaluate("I was in a race.");
+    @ParameterizedTest
+    @ValueSource(strings = {"I was watching a friend participate in a race.",
+            "I watched a friend during a race.",
+            "I watched my friend competing in a speed trial.", "I saw another driver take part in a race."})
+    void observingAnotherCompetitorDoesNotClassifyMyOwnActivity(String statement) {
+        var result = evaluate(statement);
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertTrue(result.applicableExclusions().isEmpty());
+        assertFalse(result.requiresReview());
+        assertEquals(UNCERTAIN, evaluate("I was at a track day. " + statement).decision());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I was in a race.", "I took part in a race.", "I was taking part in a race.",
+            "The policyholder took part in a speed trial.",
+            "I watched my friend compete in a race and then took part in a race."})
+    void directParticipationStillTriggersTheCompetitionExclusion(String statement) {
+        var result = evaluate(statement);
         assertEquals(NOT_COVERED, result.decision(), result.notes());
         assertEquals(List.of(new Exclusion("Article 7.2", Status.APPLIED)), result.applicableExclusions());
     }
 
-    @Test
-    void aDenialCannotHideAnotherMentionOfParticipation() {
-        var result = evaluate("I was not in a race but participated in a race.");
+    @ParameterizedTest
+    @ValueSource(strings = {"I was not in a race but participated in a race.",
+            "I did not take part in a race but entered a speed trial.",
+            "I was not taking part in a race. I was racing."})
+    void aDenialCannotHideAnotherMentionOfParticipation(String statement) {
+        var result = evaluate(statement);
         assertEquals(UNCERTAIN, result.decision(), result.notes());
         assertTrue(result.requiresReview());
         assertEquals(List.of(new Exclusion("Article 7.2", Status.UNRESOLVED)), result.applicableExclusions());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Someone was in a race.", "A road was closed during a race."})
+    void anUnattributedRaceMentionNeedsEvidenceOfParticipation(String statement) {
+        String report = REPORT + statement;
+        var result = assess(POLICY_TEXT, report);
+        assertEquals(UNCERTAIN, result.decision(), result.notes());
+        assertTrue(result.requiresReview());
+        assertEquals(List.of(new Exclusion("Article 7.2", Status.UNRESOLVED)), result.applicableExclusions());
+        assertEquals(COVERED, assess(POLICY_TEXT.split("Exclusions:")[0], report).decision());
     }
 
     @Test

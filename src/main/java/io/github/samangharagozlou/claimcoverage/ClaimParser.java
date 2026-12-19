@@ -43,13 +43,22 @@ final class ClaimParser {
             + "|(?:(?:use|used|using) (?:the |my |our )?(?:vehicle|car)|(?:being )?used) for hire(?: or reward)?)\\b");
     private static final String CONTEST = "(?:an? |the )?(?:race|(?:speed|time) trial|competitive event|"
             + "competition|racing competition)";
+    private static final String ENTRY = "(?:(?:participat(?:e|ed|ing)|compet(?:e|ed|ing)|rac(?:e|ed|ing)"
+            + "|(?:take|takes|taking|taken|took) part|involved) in |enter(?:ed|ing)? )";
     private static final Pattern DENIED_EVENT = pattern(
             "\\b(?:non[- ]?competitive|no racing|no competition|without competition"
-            + "|(?:not|never|wasn't|weren't|didn't) (?:(?:(?:participate|participating|participated|involved"
-            + "|competing|competed|racing) in |in |enter(?:ed)? )?" + CONTEST + "|competitive|racing))\\b");
+            + "|(?:not|never|wasn't|weren't|didn't) (?:(?:" + ENTRY + "|in )?" + CONTEST + "|competitive|racing))\\b");
+    private static final Pattern OBSERVED_EVENT = pattern(
+            "\\b(?:watch(?:ed|ing)?|saw|seeing) (?:(?:a|my) friend|another driver|(?:the )?" + OTHER + ") "
+            + "(?:" + ENTRY + "|in |during )" + CONTEST + "\\b");
     private static final Pattern PARTICIPATION = pattern(
-            "\\b(?:(?:participated in|participating in|entered|competing in|during|in) " + CONTEST
+            "\\b(?:(?:(?:i|(?:the )?policyholder|the driver) (?:was |am |had |have )?"
+            + "|(?:and|but) (?:then )?|while )(?:" + ENTRY + "|in )" + CONTEST
             + "|i was racing|the event was competitive)\\b");
+    private static final Pattern COLLISION_DURING_EVENT = pattern(
+            "\\b(?:i|the driver|the policyholder) (?:collided|crashed|struck|hit|lost control)"
+            + "(?: [\\p{L}-]+){0,5} during " + CONTEST + "\\b");
+    private static final Pattern EVENT_REFERENCE = pattern("\\b(?:in |during |enter(?:ed|ing)? )" + CONTEST + "\\b");
     private static final String INCIDENT = "(?:the )?(?:impact|accident|collision|incident)";
     private static final String AT_INCIDENT = " (?:at (?:the time of )?|on )" + INCIDENT + "\\b";
     private static final Pattern INACTIVE_AT_INCIDENT = pattern(
@@ -336,17 +345,24 @@ final class ClaimParser {
         boolean track = s.matches(".*\\b(?:track[- ]day|track session|circuit session)\\b.*");
         boolean circuit = s.matches(".*\\b(?:race ?track|circuit|closed track|raceway)\\b.*");
         if (s.matches(".*\\bclosed (?:track|circuit)\\b.*")) facts.add(CLOSED_CIRCUIT);
-        // A denial qualifies its own mention. Keep separate participation evidence for conflict review.
-        var denied = DENIED_EVENT.matcher(s);
+        // Remove only the described activity. A spectator says nothing about the driver's own event.
+        var observed = OBSERVED_EVENT.matcher(s);
+        boolean spectator = observed.find();
+        String own = spectator ? observed.replaceAll(" ") : s;
+        var denied = DENIED_EVENT.matcher(own);
         boolean noncompetitive = denied.find();
-        boolean competitive = PARTICIPATION.matcher(noncompetitive ? denied.replaceAll(" ") : s).find();
+        String remaining = noncompetitive ? denied.replaceAll(" ") : own;
+        boolean competitive = PARTICIPATION.matcher(remaining).find()
+                || COLLISION_DURING_EVENT.matcher(remaining).find();
+        boolean unclear = !competitive && EVENT_REFERENCE.matcher(remaining).find();
         boolean untimed = s.matches(".*\\b(?:untimed|not timed|no (?:lap )?(?:timing|times)|without timing)\\b.*");
         if (track) facts.add(TRACK);
         if (circuit) facts.add(CIRCUIT);
         if (noncompetitive) facts.add(NONCOMPETITIVE);
         if (untimed) facts.add(UNTIMED);
         if (competitive) facts.add(COMPETITIVE);
-        return track || circuit || noncompetitive || untimed || competitive;
+        if (unclear) facts.add(PARTICIPATION_UNCLEAR);
+        return track || circuit || spectator || noncompetitive || untimed || competitive || unclear;
     }
 
     private boolean use(String s) {
