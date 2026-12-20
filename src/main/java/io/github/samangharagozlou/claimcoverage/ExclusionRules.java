@@ -75,6 +75,9 @@ final class ExclusionRules {
         } else {
             rules.check(impairment, IMPAIRED, NO_ALCOHOL, "driver impairment by alcohol");
         }
+        if (claim.has(DELIVERY_PERMISSION) && (terms.containsKey(Rule.COMMERCIAL) || terms.containsKey(Rule.HIRE))) {
+            rules.reasons.add("The reported written delivery endorsement predates the incident.");
+        }
         rules.commercial(terms.get(Rule.COMMERCIAL), COMMERCIAL);
         rules.commercial(terms.get(Rule.HIRE), PAID_USE);
         rules.event(terms);

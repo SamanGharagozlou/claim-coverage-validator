@@ -89,9 +89,17 @@ final class ClaimParser {
     private boolean driverField;
     private boolean typeField;
     private boolean damageField;
+    private final DriverIdentification identification = new DriverIdentification();
+    private boolean claimsBoth;
+    private boolean vehicleOnly;
+    private final DeliveryEvidence delivery = new DeliveryEvidence();
 
     Claim parse(Lines lines, String reference, LocalDate incident) {
         for (Passage p : lines.passages()) read(lines, p);
+        delivery.resolve(incident, facts, signals);
+        if ((vehicleOnly && facts.contains(BELONGINGS)) || (claimsBoth && !facts.contains(BELONGINGS))) {
+            lines.issues.add("verify the scope of claimed losses");
+        }
         return new Claim(reference, incident, type, damage, driver, readings, facts, lines.evidence, lines.issues, signals);
     }
 
@@ -188,6 +196,8 @@ final class ClaimParser {
                 }
             }
             for (String statement : FIELD.matcher(text).replaceFirst("").split("(?<=[.!?;]) +")) {
+                recognized |= delivery.observe(statement, p);
+                recognized |= identification.observe(statement, facts);
                 // Keep validity qualifiers together even when the speaker changes mid-sentence.
                 var insurance = OTHER_INSURANCE.matcher(statement);
                 if (insurance.find()) {
@@ -230,6 +240,7 @@ final class ClaimParser {
             facts.add(NON_DRIVER);
             recognized = true;
         }
+        if (s.matches("it was (?:raining|snowing|foggy|dark|dry)[.;]?")) return true;
         boolean firstPerson = s.matches(".*\\bi (?:was driving|drove|collided|struck|hit)\\b.*");
         if (firstPerson || s.matches(".*\\bpolicyholder was driving\\b.*")) {
             if (driver == Driver.THIRD_PARTY) lines.issues.add("conflicting driver identity");
@@ -242,7 +253,8 @@ final class ClaimParser {
             return true;
         }
         if (s.matches(".*\\b(?:collision|collided with|crashed into|was hit by|struck (?:a|the)|"
-                + "hit (?:a|the) (?:barrier|wall|tree|pole)|rear[- ]ended|hit from behind|struck from behind)\\b.*")) {
+                + "hit (?:a|the) (?:barrier|wall|tree|pole|(?:concrete |metal |wooden )?bollard)|"
+                + "rear[- ]ended|hit from behind|struck from behind)\\b.*")) {
             type = IncidentType.COLLISION;
             recognized = true;
         }
@@ -257,6 +269,12 @@ final class ClaimParser {
             recognized = true;
         }
 
+        if (s.matches(".*\\b(?:i am|i'm) (?:only claiming for (?:the|my) (?:car|vehicle)"
+                + "|claiming for (?:those|them) as well as (?:for )?(?:the|my) (?:car|vehicle))[.;]?")) {
+            if (s.contains("only claiming")) vehicleOnly = true;
+            else claimsBoth = true;
+            recognized = true;
+        }
         recognized |= fault(s);
         boolean otherActor = s.matches("^(?:(?:at|during) (?:the )?(?:impact|collision|accident),? )?"
                 + "(?:the )?(?:" + OTHER + "|passenger|another driver)\\b.*");
@@ -264,13 +282,21 @@ final class ClaimParser {
         if (otherActor) {
             recognized = true;
         } else {
-            boolean deliberate = INTENTIONAL_DAMAGE.matcher(s).find();
+            boolean deliberate = INTENTIONAL_DAMAGE.matcher(s).find()
+                    || s.matches("i reversed into (?:a|the|his|her|their|another) "
+                            + "(?:car|van|truck|vehicle|motorcycle|bus) on purpose[.;]?");
             var ride = FORMER_USE.matcher(s).find() && USE_SUBJECT.matcher(s).find()
                     ? ExclusionSignal.Ride.HISTORICAL : ExclusionSignal.ride(s);
             boolean eventRecognized = event(s);
             signals.addAll(ExclusionSignal.unresolved(s, source, deliberate, eventRecognized, ride));
             recognized |= eventRecognized || ride != ExclusionSignal.Ride.NONE || signals.size() > priorSignals;
             recognized |= use(s, deliberate, ride);
+        }
+        if (!otherActor && s.matches(".*\\bblood sample\\b.{0,100}\\b(?:test |lab )?result (?:was |of )?"
+                + DECIMAL + " *‰.*")) {
+            // A result without explicit analyte and driver attribution is a question, never a BAC fact.
+            signals.add(new ExclusionSignal(Rule.IMPAIRMENT, source, "verify what was measured and whose sample it was"));
+            recognized = true;
         }
         boolean impairmentRecognized = impairment(s, summary, lines);
         if (!otherActor && !impairmentRecognized && ExclusionSignal.possibleDrugImpairment(s)) {
@@ -287,7 +313,8 @@ final class ClaimParser {
 
     private boolean fault(String s) {
         boolean matched = false;
-        if (s.matches(".*\\b(?:no (?:other vehicle|third[- ]party) (?:was )?involved|single[- ]vehicle (?:collision|accident))\\b.*")) {
+        if (s.matches(".*\\b(?:no (?:other vehicle|third[- ]party) (?:was )?involved|single[- ]vehicle (?:collision|accident))\\b.*")
+                || s.matches("no other (?:person or vehicle|vehicle or person) was involved[.;]?")) {
             facts.add(NO_THIRD_PARTY);
             if (s.contains("other vehicle") || s.matches(".*single[- ]vehicle.*")) facts.add(SINGLE_VEHICLE);
             matched = true;
@@ -314,7 +341,8 @@ final class ClaimParser {
             facts.add(THIRD_PARTY);
             matched = true;
         }
-        if (s.matches(".*\\b(?:i|policyholder|insured) (?:was |is )?(?:not at fault|blameless|without fault)\\b.*")) {
+        if (s.matches(".*\\b(?:i|policyholder|insured) (?:was |is )?(?:not at fault|blameless|without fault)\\b.*")
+                || s.matches("i was (?:stationary (?:with the handbrake on )?and was )?not to blame[.;]?")) {
             facts.add(NO_FAULT);
             matched = true;
         }

@@ -357,4 +357,35 @@ class MotorApiTest {
         cited(result, CLAIM, 5, 6);
         assertTrue(result.notes().contains("lines 5–6"));
     }
+
+    @Test
+    void deliveryPermissionAndInsuranceAnswerDifferentQuestions() throws Exception {
+        String policy = fixture("policy");
+        String trip = """
+                Policy number: ORBIT/008
+                Incident date: 2028-08-03
+                Incident type: Collision
+                Damage: Insured vehicle
+                I charge clients a delivery fee.
+                I was bringing a painting to a customer.
+                I was not at fault.
+                Third party identified: Yes
+                Third party insured: Unknown
+                """;
+        var open = assess(policy, trip);
+        assertEquals(UNCERTAIN, open.decision());
+        assertEquals(List.of(new Exclusion("Article 8.4", Status.UNRESOLVED)), open.applicableExclusions());
+        assertTrue(open.requiresReview());
+        assertNull(open.deductible());
+        cited(open, CLAIM, 5, 6);
+        cited(open, POLICY, 18);
+
+        var permit = assess(policy, trip + "My insurer issued me a written endorsement for deliveries dated 2028-05-01.");
+        assertEquals(COVERED, permit.decision(), permit.notes());
+        assertTrue(permit.applicableExclusions().isEmpty());
+        assertTrue(permit.requiresReview());
+        assertTrue(permit.notes().contains("third-party insurance"));
+        assertNull(permit.deductible());
+        cited(permit, CLAIM, 5, 6, 9, 10);
+    }
 }
