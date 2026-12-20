@@ -45,12 +45,17 @@ final class ReviewEvidence {
     record Input(List<Passage> passages, Map<Integer, String> context) {}
 
     static Input select(Document original, CoverageRules.Claim claim, boolean work, boolean insurance) {
+        return select(original, claim, work, insurance, Profile.STANDARD);
+    }
+
+    static Input select(Document original, CoverageRules.Claim claim, boolean work, boolean insurance, Profile profile) {
         var result = new ArrayList<Passage>();
         var context = new HashMap<Integer, String>();
         String[] source = original.text().split("\\R", -1);
         var narrative = new HashSet<Integer>();
         for (var e : claim.evidence()) {
-            if (NARRATIVE.contains(e.field())) {
+            if (NARRATIVE.contains(e.field())
+                    && (profile == Profile.STANDARD || !e.field().equals("third-party identification"))) {
                 if (!original.id().equals(e.documentId()) || e.sourceType() != Source.CLAIM
                         || e.line() < 1 || e.line() > source.length || !source[e.line() - 1].equals(e.quote())) {
                     throw ReviewFailure.blocked();
@@ -62,16 +67,23 @@ final class ReviewEvidence {
         for (var passage : new DocumentParser.Lines(original).passages()) {
             if (!narrative.contains(passage.start() + 1)) continue;
             String lower = passage.text().toLowerCase(Locale.ROOT);
-            boolean aboutWork = WORK.matcher(lower).find() || PERMISSION.matcher(lower).find();
-            boolean aboutCover = INSURANCE.matcher(lower).find() && OTHER.matcher(lower).find();
-            if (!(work && aboutWork || insurance && aboutCover)) continue;
+            if (profile == Profile.NARRATIVE) {
+                // Never send a fragment of a wrapped statement or a structured field.
+                if (passage.start() != passage.end() || lower.contains(":")) continue;
+                if (NarrativeReview.instruction(lower)) throw ReviewFailure.blocked();
+            } else {
+                boolean aboutWork = WORK.matcher(lower).find() || PERMISSION.matcher(lower).find();
+                boolean aboutCover = INSURANCE.matcher(lower).find() && OTHER.matcher(lower).find();
+                if (!(work && aboutWork || insurance && aboutCover)) continue;
+            }
             for (int i = passage.start() + 1; i <= passage.end() + 1; i++) {
                 if (!narrative.contains(i)) throw ReviewFailure.blocked();
                 String line = source[i - 1];
                 if (line.length() > 600 || result.size() >= 32) throw ReviewFailure.oversized();
-                if (!line.matches("[\\p{L} .,;:!?()'’–—-]+") || SENSITIVE.matcher(line).find()
-                        || line.contains(":") && !LABEL.matcher(line.strip()).find()
-                        || line.contains(original.id()) || line.contains(claim.reference())) throw ReviewFailure.blocked();
+                if (!disclosable(line, original, claim)) {
+                    if (profile == Profile.NARRATIVE) continue;
+                    throw ReviewFailure.blocked();
+                }
                 result.add(new Passage(i, line));
                 context.put(i, lower);
             }
@@ -79,9 +91,19 @@ final class ReviewEvidence {
         return new Input(List.copyOf(result), Map.copyOf(context));
     }
 
+    private static boolean disclosable(String line, Document original, CoverageRules.Claim claim) {
+        return line.matches("[\\p{L} .,;:!?()'’–—-]+") && !SENSITIVE.matcher(line).find()
+                && (!line.contains(":") || LABEL.matcher(line.strip()).find())
+                && !line.contains(original.id()) && !line.contains(claim.reference());
+    }
+
     record Supported(Finding finding, Evidence source) {}
 
     static List<Supported> validate(Document original, Input sent, List<Finding> findings) {
+        return validate(original, sent, findings, Profile.STANDARD);
+    }
+
+    static List<Supported> validate(Document original, Input sent, List<Finding> findings, Profile profile) {
         if (findings == null || findings.size() > MAX_FINDINGS) throw ReviewFailure.invalid();
         var seen = new HashSet<String>();
         var supported = new ArrayList<Supported>();
@@ -92,7 +114,9 @@ final class ReviewEvidence {
                     || !sent.passages().contains(new Passage(f.line(), f.quote()))) throw ReviewFailure.invalid();
             String line = lines[f.line() - 1];
             if (line.isBlank() || !line.equals(f.quote())) throw ReviewFailure.invalid();
-            checkMeaning(f, sent.context().get(f.line()));
+            if (!profile.topics.contains(f.topic())) throw ReviewFailure.invalid();
+            if (profile == Profile.NARRATIVE) NarrativeReview.check(f, sent.context().get(f.line()));
+            else checkMeaning(f, sent.context().get(f.line()));
             supported.add(new Supported(f, new Evidence(original.id(), Source.CLAIM, "claim review", line, f.line())));
         }
         return List.copyOf(supported);
@@ -103,6 +127,7 @@ final class ReviewEvidence {
             case PAID_WORK -> WORK;
             case WRITTEN_ENDORSEMENT -> PERMISSION;
             case THIRD_PARTY_INSURANCE -> INSURANCE;
+            default -> throw ReviewFailure.invalid();
         };
         var match = anchor.matcher(line);
         if (!match.find() || !anchor.matcher(f.quote().toLowerCase(Locale.ROOT)).find()
