@@ -510,4 +510,35 @@ class ClaimReviewTest {
             assertEquals("Invalid claim review response.", failure.getMessage());
         }
     }
+
+    @Test
+    void paidRideEvidenceReachesTheReviewerAndSurvivesVerification() {
+        String ride = "I was driving passengers for money at impact.";
+        for (String extra : List.of("", "I had no written endorsement.\n")) {
+            String body = report.replace(work + "\n", ride + "\n" + extra);
+            var expected = run(policy, body, off);
+            var count = new AtomicInteger();
+            var review = new ClaimReview(lines -> {
+                count.incrementAndGet();
+                assertEquals(new Passage(5, ride), lines.getFirst());
+                return List.of(paid(ride));
+            }, Set.of(ClaimReview.digest(body)));
+            assertEquals(expected, run(policy, body, review));
+            assertEquals(1, count.get());
+        }
+    }
+
+    @Test
+    void newReviewSignalCannotSetCoverageOrAttributeAnUnrelatedPaymentToTheDriver() {
+        String line = "I was driving parcels across town in exchange for money.";
+        String body = report.replace(work, line);
+        assertEquals(COVERED, run(policy, body, off).decision());
+        var result = assisted(policy, body, paid(line));
+        assertEquals(UNCERTAIN, result.decision());
+        assertTrue(result.requiresReview());
+        assertNull(result.deductible());
+        assertTrue(result.notes().contains("AI flagged"));
+        String unrelated = "I was driving when my passenger paid for lunch.";
+        assertThrows(ReviewFailure.class, () -> assisted(policy, report.replace(work, unrelated), paid(unrelated)));
+    }
 }

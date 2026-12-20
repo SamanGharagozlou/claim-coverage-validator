@@ -681,4 +681,96 @@ class MotorRulesTest {
         assertEquals(NOT_COVERED, result.decision());
         assertTrue(result.notes().contains("0.81"));
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I was driving paying passengers at impact.", "I was driving riders for money.",
+            "I transported customers for a fee.", "I was carrying a fare-paying passenger.",
+            "I drove a passenger who paid me for this trip.", "I drove commuters for cash."})
+    void paidTransportAndPermissionAreSeparateQuestions(String statement) {
+        var open = evaluate(statement);
+        assertEquals(UNCERTAIN, open.decision(), open.notes());
+        assertEquals(List.of(new Exclusion("Article 7.4", Status.UNRESOLVED)), open.applicableExclusions());
+        assertEquals(NOT_COVERED, evaluate(statement + " I had no written endorsement.").decision());
+        assertEquals(COVERED, evaluate(statement + " I had prior written endorsement.").decision());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I was driving a passenger for free.", "I was driving when my passenger paid for lunch.",
+            "I was driving to work when a paying passenger entered the other vehicle.",
+            "I was not driving passengers for money.", "I never drove passengers for cash.",
+            "The other driver was transporting paying customers.", "I drove passengers for cash last year.",
+            "A witness said the other driver was driving paying passengers.",
+            "I was driving when the other motorist intentionally damaged my vehicle.",
+            "I was driving but was not under the influence of a controlled substance.",
+            "I was driving near a motor race.", "I was driving in a race support vehicle.",
+            "I was driving with a passenger who was impaired by a controlled substance.",
+            "I was driving with a passenger under the influence of drugs.",
+            "I was driving when my passenger admitted being impaired by drugs.",
+            "I was driving a passenger without compensation.", "I used to transport paying passengers.",
+            "I was driving a passenger who handed money to a friend.",
+            "I was driving and I did not smash my own car deliberately.",
+            "I was not driving in a race."})
+    void unrelatedOrClearedActivityDoesNotTriggerAnExclusion(String text) {
+        var result = evaluate(text + " I had no written endorsement.");
+        assertEquals(COVERED, result.decision(), result.notes());
+        assertFalse(result.requiresReview());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "I was driving when I damaged my vehicle on purpose. | 7.1",
+            "I was driving and deliberately smashed my own car into a gate. | 7.1",
+            "I was driving as a competitor in a timed motor race. | 7.2",
+            "I was driving in a race to win a prize. | 7.2",
+            "I was driving while impaired by a controlled substance. | 7.3",
+            "I was driving while under the influence of a controlled substance. | 7.3"})
+    void driverIdentityDoesNotMaskAnotherFact(String text, String article) {
+        var result = evaluate(text);
+        assertEquals(NOT_COVERED, result.decision(), result.notes());
+        assertEquals(List.of(new Exclusion("Article " + article, Status.APPLIED)), result.applicableExclusions());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "I was driving when a witness alleged I intentionally damaged my car. | 7.1",
+            "I was driving and the damage may have been deliberate. | 7.1",
+            "A witness claimed I was competing in a race. | 7.2",
+            "I was driving as a possible competitor. | 7.2",
+            "The other driver said I was impaired by drugs. | 7.3",
+            "I was driving when a witness alleged I was carrying paying passengers. | 7.4",
+            "The other driver said I was carrying paying passengers. | 7.4",
+            "I was driving a friend who shared the petrol costs. | 7.4",
+            "I was driving a passenger whose fare was disputed. | 7.4",
+            "A witness alleged I was intoxicated. | 7.3",
+            "I was driving under the effects of narcotics. | 7.3",
+            "I was driving two clients in exchange for tips. | 7.4",
+            "I was driving and my passenger gave me cash for the ride. | 7.4"})
+    void unresolvedConductIsLinkedToTheRelevantClause(String statement, String article) {
+        var result = evaluate(statement + " I had no written endorsement.");
+        assertEquals(UNCERTAIN, result.decision(), result.notes());
+        assertEquals(Confidence.LOW, result.confidence());
+        assertTrue(result.requiresReview());
+        assertNull(result.deductible());
+        assertEquals(List.of(new Exclusion("Article " + article, Status.UNRESOLVED)), result.applicableExclusions());
+        assertTrue(result.notes().contains("line 5"), result.notes());
+    }
+
+    @Test
+    void concernOnlyMattersUnderAnApplicableClauseAndDoesNotEraseIndependentEvidence() {
+        String report = "A witness alleged I intentionally damaged my car.";
+        assertEquals(COVERED, assess(POLICY_TEXT.replace("7.1 Intentional damage by the policyholder.", ""),
+                REPORT + report).decision());
+        var result = evaluate(report + " I was competing in a race.");
+        assertEquals(NOT_COVERED, result.decision());
+        assertTrue(result.applicableExclusions().contains(new Exclusion("Article 7.2", Status.APPLIED)));
+        assertFalse(result.applicableExclusions().contains(new Exclusion("Article 7.1", Status.APPLIED)));
+    }
+
+    @Test
+    void transportingAPassengerDoesNotMakeTheInsuredANonDriver() {
+        var claim = parser.claim(new Document("c", CLAIM, REPORT + "I was driving a passenger for free."));
+        assertTrue(claim.has(FIRST_PERSON_DRIVER));
+        assertFalse(claim.has(NON_DRIVER));
+        assertEquals(NOT_COVERED, evaluate("I was driving a passenger while impaired by drugs.").decision());
+    }
 }

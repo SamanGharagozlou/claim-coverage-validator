@@ -65,13 +65,19 @@ final class CoverageRules {
 
     record Claim(String reference, LocalDate incidentDate, IncidentType incidentType,
                  DamagedProperty damagedProperty, Driver driver, List<Reading> readings,
-                 Set<Fact> facts, List<Evidence> evidence, List<String> issues) {
+                 Set<Fact> facts, List<Evidence> evidence, List<String> issues, List<ExclusionSignal> signals) {
         Claim {
+            signals = List.copyOf(signals);
             reference = usableReference(reference);
             readings = List.copyOf(readings);
             facts = Set.copyOf(facts);
             evidence = List.copyOf(evidence);
             issues = List.copyOf(issues);
+        }
+
+        Claim(String reference, LocalDate date, IncidentType type, DamagedProperty damage, Driver driver,
+              List<Reading> readings, Set<Fact> facts, List<Evidence> evidence, List<String> issues) {
+            this(reference, date, type, damage, driver, readings, facts, evidence, issues, List.of());
         }
 
         Claim(String reference, LocalDate date, IncidentType type, DamagedProperty damage, Driver driver,

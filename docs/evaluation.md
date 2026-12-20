@@ -13,6 +13,12 @@ python3 -B evaluation/test_run.py
 
 Use JDK 21 and Python 3.10 or later. Maven comes from the wrapper. The Java tests cover parsing, rules, API behavior, storage limits and offline provider integration. For a running Compose service, use the [container check](api.md#running-in-docker).
 
+## Check exclusion evidence
+
+Run the focused checks with `./mvnw -B -Dtest=MotorRulesTest,MotorApiTest,ClaimReviewTest test`. They compare the same paid activity with permission present, absent and unknown. They also check direct admissions against reported allegations, passengers against drivers, and unrelated payments against fares. The API tests verify original line numbers and quotes, including a wrapped allegation. The reviewer tests use scripted findings to check that relevant evidence reaches the validator and that unsupported findings cannot set a decision.
+
+When evaluating new wording, count missed referrals, unnecessary referrals and unsupported denials separately. Check the coverage decision, the exclusion and its status, the review flag and the exact amount. A correct quote alone cannot tell you whether the service interpreted it correctly. Keep cases used during development separate from an independent evaluation.
+
 ## Evaluate paired claims
 
 With JDK 21, Git and Python 3.10+ on macOS or Linux, run from the project root.

@@ -78,8 +78,25 @@ final class ExclusionRules {
         rules.commercial(terms.get(Rule.COMMERCIAL), COMMERCIAL);
         rules.commercial(terms.get(Rule.HIRE), PAID_USE);
         rules.event(terms);
+        rules.unresolvedSignals(policy);
         var exclusions = rules.results.entrySet().stream().map(e -> new Exclusion(e.getKey(), e.getValue())).toList();
         return new Evaluation(exclusions, rules.reasons.isEmpty() ? "" : String.join(" ", rules.reasons) + " ");
+    }
+
+    private void unresolvedSignals(Policy policy) {
+        var terms = policy.clauses();
+        for (var signal : claim.signals()) {
+            String article = switch (signal.rule()) {
+                case COMMERCIAL -> terms.getOrDefault(Rule.COMMERCIAL, terms.get(Rule.HIRE));
+                case COMPETITION -> terms.getOrDefault(Rule.COMPETITION, terms.get(Rule.CLOSED_COMPETITION));
+                case DRUGS -> terms.getOrDefault(Rule.DRUGS, terms.get(Rule.IMPAIRMENT));
+                case IMPAIRMENT -> policy.exclusion() == null ? terms.get(Rule.IMPAIRMENT) : policy.exclusion().clause();
+                default -> terms.get(signal.rule());
+            };
+            if (article == null || results.get(article) == APPLIED) continue;
+            if (signal.rule() == Rule.COMMERCIAL && claim.has(ENDORSED) && !claim.has(NO_ENDORSEMENT)) continue;
+            record(article, UNRESOLVED, signal.reason());
+        }
     }
 
     private void record(String article, Status status, String reason) {
