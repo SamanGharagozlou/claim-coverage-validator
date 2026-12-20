@@ -24,7 +24,7 @@ final class ReviewEvidence {
     private static final Pattern SENSITIVE = Pattern.compile("(?i)\\b(?:key|secret|password|token|bearer|credentials?|"
             + "email|phone|address|registration|account|reference|identifier|id|number|api|license|plate|"
             + "policy no|claim no|name|https?|www|dob)\\b|\\p{L}{32,}");
-    private static final Pattern WORK = Pattern.compile("\\b(?:paid|pay|payment|fee|fare|wages?|hire|reward|"
+    private static final Pattern WORK = Pattern.compile("\\b(?:paid|pay|payment|fee|fare|(?:for|in exchange for) money|wages?|hire|reward|"
             + "compensat\\w*|remunerat\\w*|commercial\\w*|courier|deliver\\w*|taxi|earning\\w*|"
             + "job|business|cash|income|employer|shift|paying passengers)\\b");
     private static final Pattern PERMISSION = Pattern.compile("\\b(?:endorsement|written (?:permission|approval|consent))\\b");
@@ -123,7 +123,7 @@ final class ReviewEvidence {
 
         if (f.topic() == Topic.PAID_WORK) {
             if (statement.matches(".*\\b(?:(?:i|the driver|the policyholder) paid (?:the|my|a|an)"
-                    + "|to pay for)\\b.*")) {
+                    + "|to pay for|(?:my |the )?passenger paid for)\\b.*")) {
                 throw ReviewFailure.invalid();
             }
             // "paid deliveries without written permission" affirms the activity only.

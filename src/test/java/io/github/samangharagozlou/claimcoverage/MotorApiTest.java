@@ -336,4 +336,25 @@ class MotorApiTest {
         assertEquals(Confidence.LOW, result.confidence());
         cited(result, CLAIM, 9);
     }
+
+    @Test
+    void reportedPaidTransportNeedsReviewAndBothPhysicalLines() throws Exception {
+        String claim = """
+                Policy number: ORBIT/008
+                Incident date: 2028-07-14
+                Incident type: Collision
+                Damage: Insured vehicle
+                A witness alleged I was
+                driving passengers for money.
+                I had no written endorsement.
+                No third party was involved.
+                """;
+        var result = assess(fixture("policy"), claim);
+        assertEquals(UNCERTAIN, result.decision(), result.notes());
+        assertEquals(List.of(new Exclusion("Article 8.4", Status.UNRESOLVED)), result.applicableExclusions());
+        assertTrue(result.requiresReview());
+        assertNull(result.deductible());
+        cited(result, CLAIM, 5, 6);
+        assertTrue(result.notes().contains("lines 5–6"));
+    }
 }

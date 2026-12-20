@@ -19,12 +19,17 @@ final class ClaimParser {
     private static final Pattern MEASUREMENT = pattern("\\b(?:bac|blood alcohol (?:level|concentration|content)"
             + "(?: \\(bac\\))?)(?: (?:reading|level))? *(?:(?:was|of|at|is|measured at|recorded at|:|=) *)?"
             + "(" + DECIMAL + ") *(" + UNIT + ")?(?![\\d\\p{L}]|[.,]\\d)");
-    private static final String DRUG_EFFECT = "(?:under the influence of|impaired by) (?:drugs|controlled substances)";
+    private static final String DRUG_EFFECT = "(?:under the influence of|impaired by) (?:drugs|(?:a )?controlled substances?)";
     private static final Pattern QUALIFIED_IMPAIRMENT = pattern(
             "\\b(?:(?<reported>denied being|denies being|not found to be)|not|never|wasn't|weren't|isn't|aren't)"
             + " (?:driving )?(?:(?<drug>" + DRUG_EFFECT + ")|under the influence of alcohol|intoxicated|drunk)\\b");
     private static final Pattern TIME = pattern("\\b(?:[01]?\\d|2[0-3]):[0-5]\\d\\b");
     private static final Pattern SCREEN = pattern("^(alcohol|drug)\\b([^:]{0,40}): *(.*)");
+    private static final Pattern INTENTIONAL_DAMAGE = pattern("\\b(?:(?:i|(?:the )?policyholder) "
+            + "(?:intentionally|deliberately|purposely) (?:damaged|crashed|hit|caused|smashed|rammed)"
+            + "|i was driving and (?:deliberately|intentionally) (?:smashed|rammed|crashed|hit|damaged)"
+            + "|i (?:damaged|crashed|smashed|rammed) (?:my|our|the) (?:own )?(?:car|vehicle) on purpose"
+            + "|damage was intentionally caused by the policyholder)\\b");
     private static final Pattern DELIVERY = pattern("\\b(?:paid deliver(?:y|ies)|"
             + "(?:deliver(?:ed|ing)?(?: (?!and |but |not |without )[\\p{L}-]+){0,4}|deliveries|delivery) "
             + "(?:for|((?:but )?not for|without)) (?:pay|payment|a fee|money))\\b");
@@ -36,24 +41,26 @@ final class ClaimParser {
     private static final Pattern FORMER_USE = pattern(
             "\\b(?:previously|formerly|used to|last (?:week|month|year))\\b");
     private static final Pattern USE_SUBJECT = pattern(
-            "\\b(?:paid|paying|payment|commercial|taxi|hire|reward|deliver\\w*|endorsement)\\b");
+            "\\b(?:paid|paying|payment|money|cash|fare|fee|commercial|taxi|hire|reward|deliver\\w*|endorsement)\\b");
     private static final Pattern DENIED_SERVICE = pattern(
             "\\b(?:not|never|wasn't|weren't|didn't) (?:carry(?:ing)? paying passengers"
             + "|(?:operate|operating|run|running|providing) (?:a )?taxi service"
             + "|(?:(?:use|used|using) (?:the |my |our )?(?:vehicle|car)|(?:being )?used) for hire(?: or reward)?)\\b");
-    private static final String CONTEST = "(?:an? |the )?(?:race|(?:speed|time) trial|competitive event|"
-            + "competition|racing competition)";
+    private static final String CONTEST = "(?:an? |the )?(?:(?:timed )?(?:motor )?race"
+            + "(?! (?:support|convoy|marshal|official|spectator|track|course|venue|car|vehicle|team)\\b)"
+            + "|(?:speed|time) trial|competitive event|competition|racing competition)";
     private static final String ENTRY = "(?:(?:participat(?:e|ed|ing)|compet(?:e|ed|ing)|rac(?:e|ed|ing)"
             + "|(?:take|takes|taking|taken|took) part|involved) in |enter(?:ed|ing)? )";
     private static final Pattern DENIED_EVENT = pattern(
             "\\b(?:non[- ]?competitive|no racing|no competition|without competition"
-            + "|(?:not|never|wasn't|weren't|didn't) (?:(?:" + ENTRY + "|in )?" + CONTEST + "|competitive|racing))\\b");
+            + "|(?:not|never|wasn't|weren't|didn't) (?:(?:" + ENTRY + "|(?:driving )?in )?" + CONTEST + "|competitive|racing))\\b");
     private static final Pattern OBSERVED_EVENT = pattern(
             "\\b(?:watch(?:ed|ing)?|saw|seeing) (?:(?:a|my) friend|another driver|(?:the )?" + OTHER + ") "
             + "(?:" + ENTRY + "|in |during )" + CONTEST + "\\b");
     private static final Pattern PARTICIPATION = pattern(
             "\\b(?:(?:(?:i|(?:the )?policyholder|the driver) (?:was |am |had |have )?"
             + "|(?:and|but) (?:then )?|while )(?:" + ENTRY + "|in )" + CONTEST
+            + "|i was driving (?:as a competitor )?in " + CONTEST
             + "|i was racing|the event was competitive)\\b");
     private static final Pattern COLLISION_DURING_EVENT = pattern(
             "\\b(?:i|the driver|the policyholder) (?:collided|crashed|struck|hit|lost control)"
@@ -73,6 +80,7 @@ final class ClaimParser {
     private static final Pattern FIELD = pattern("^(?:description(?: of (?:incident|accident|the incident))?|"
             + "narrative|accident description|incident description|statement|police (?:report|observation|summary|findings)|"
             + "summary|details|circumstances|additional information|observations): *");
+    private final List<ExclusionSignal> signals = new ArrayList<>();
     private final Set<Fact> facts = EnumSet.noneOf(Fact.class);
     private final List<Reading> readings = new ArrayList<>();
     private IncidentType type = IncidentType.UNKNOWN;
@@ -84,7 +92,7 @@ final class ClaimParser {
 
     Claim parse(Lines lines, String reference, LocalDate incident) {
         for (Passage p : lines.passages()) read(lines, p);
-        return new Claim(reference, incident, type, damage, driver, readings, facts, lines.evidence, lines.issues);
+        return new Claim(reference, incident, type, damage, driver, readings, facts, lines.evidence, lines.issues, signals);
     }
 
     private void read(Lines lines, Passage p) {
@@ -189,7 +197,9 @@ final class ClaimParser {
                 }
                 for (String clause : statement.split("(?:, | (?:and|but|while|when|whereas) )"
                         + "(?=(?:i |my bac|(?:the )?(?:policyholder|driver|" + OTHER + "|passenger|another driver) ))")) {
-                    recognized |= sentence(clause, summary, lines);
+                    String direct = ExclusionSignal.directAccount(clause, p, signals);
+                    recognized |= !direct.equals(clause);
+                    if (!direct.isBlank()) recognized |= sentence(direct, summary, lines, p);
                 }
             }
             if (recognized) {
@@ -212,9 +222,10 @@ final class ClaimParser {
         lines.unsupported(p);
     }
 
-    private boolean sentence(String s, boolean summary, Lines lines) {
+    private boolean sentence(String s, boolean summary, Lines lines, Passage source) {
         boolean recognized = false;
-        if (s.matches(".*\\b(?:passenger(?: seat)?|not (?:the )?driver|not driving(?! under the influence of )|did not drive|"
+        if (s.matches(".*\\b(?:(?:i|policyholder|insured|driver) (?:was|am|is) (?:in )?(?:a |the )?passenger(?: seat)?|"
+                + "not (?:the )?driver|not driving(?! under the influence of )|did not drive|"
                 + "(?:another person|someone else|partner|friend|colleague|spouse) was driving)\\b.*")) {
             facts.add(NON_DRIVER);
             recognized = true;
@@ -249,14 +260,25 @@ final class ClaimParser {
         recognized |= fault(s);
         boolean otherActor = s.matches("^(?:(?:at|during) (?:the )?(?:impact|collision|accident),? )?"
                 + "(?:the )?(?:" + OTHER + "|passenger|another driver)\\b.*");
+        int priorSignals = signals.size();
         if (otherActor) {
             recognized = true;
         } else {
-            recognized |= event(s);
-            recognized |= use(s);
+            boolean deliberate = INTENTIONAL_DAMAGE.matcher(s).find();
+            var ride = FORMER_USE.matcher(s).find() && USE_SUBJECT.matcher(s).find()
+                    ? ExclusionSignal.Ride.HISTORICAL : ExclusionSignal.ride(s);
+            boolean eventRecognized = event(s);
+            signals.addAll(ExclusionSignal.unresolved(s, source, deliberate, eventRecognized, ride));
+            recognized |= eventRecognized || ride != ExclusionSignal.Ride.NONE || signals.size() > priorSignals;
+            recognized |= use(s, deliberate, ride);
         }
-        recognized |= impairment(s, summary, lines);
-        if (!OTHER_INSURANCE.matcher(s).find()
+        boolean impairmentRecognized = impairment(s, summary, lines);
+        if (!otherActor && !impairmentRecognized && ExclusionSignal.possibleDrugImpairment(s)) {
+            signals.add(new ExclusionSignal(Rule.DRUGS, source, "verify possible impairment of the driver"));
+            recognized = true;
+        }
+        recognized |= impairmentRecognized;
+        if (signals.size() == priorSignals && !OTHER_INSURANCE.matcher(s).find()
                 && s.matches(".*\\b(?:allegedly|possibly|suspected|disputed|uncertain|may have|might have)\\b.*")) {
             lines.issues.add("verify tentative incident evidence");
         }
@@ -349,6 +371,10 @@ final class ClaimParser {
         var observed = OBSERVED_EVENT.matcher(s);
         boolean spectator = observed.find();
         String own = spectator ? observed.replaceAll(" ") : s;
+        if (own.matches(".*\\b(?:as a spectator|as a marshal|as an official)\\b.*")) {
+            own = own.replaceFirst("\\bdriving in " + CONTEST + "\\b", " ");
+            spectator = true;
+        }
         var denied = DENIED_EVENT.matcher(own);
         boolean noncompetitive = denied.find();
         String remaining = noncompetitive ? denied.replaceAll(" ") : own;
@@ -365,10 +391,9 @@ final class ClaimParser {
         return track || circuit || spectator || noncompetitive || untimed || competitive || unclear;
     }
 
-    private boolean use(String s) {
+    private boolean use(String s, boolean deliberate, ExclusionSignal.Ride ride) {
         boolean matched = false;
-        if (s.matches(".*\\b(?:i|(?:the )?policyholder) (?:intentionally|deliberately) (?:damaged|crashed|hit|caused)\\b.*"
-                + "|.*damage was intentionally caused by the policyholder.*")) {
+        if (deliberate) {
             facts.add(INTENTIONAL);
             matched = true;
         }
@@ -377,13 +402,18 @@ final class ClaimParser {
             matched = true;
         }
         // A past job or permission alone says nothing about the trip under review.
-        if (FORMER_USE.matcher(s).find() && USE_SUBJECT.matcher(s).find()) {
+        if (ride == ExclusionSignal.Ride.HISTORICAL) {
             if (s.matches(".*\\b(?:still|since|now|today|currently|continued|started|began|"
                     + "at (?:the )?(?:impact|collision|incident|accident|time)|this trip|during|"
                     + "and|but|while|until|which|bought|purchased|renewed)\\b.*")) {
                 facts.add(COMMERCIAL_TIMING_UNCLEAR);
             }
             return true;
+        }
+        if (ride == ExclusionSignal.Ride.PAID) {
+            facts.add(PAID_USE);
+            facts.add(COMMERCIAL);
+            matched = true;
         }
         var deniedService = DENIED_SERVICE.matcher(s);
         if (deniedService.find()) {
@@ -414,7 +444,7 @@ final class ClaimParser {
             facts.add(PRIVATE);
             matched = true;
         } else if (s.matches(".*\\b(?:commercial use|commercial purposes|"
-                + "used commercially|carrying paying passengers|taxi service|for hire|hire or reward)\\b.*")) {
+                + "used commercially|taxi service|for hire|hire or reward)\\b.*")) {
             facts.add(COMMERCIAL);
             if (s.matches(".*\\b(?:paying passengers|taxi service|for hire|hire or reward)\\b.*")) {
                 facts.add(PAID_USE);
@@ -481,7 +511,11 @@ final class ClaimParser {
             facts.add(BAC_UNKNOWN);
             matched = true;
         }
-        if (s.matches(".*\\b(?:" + OTHER + "|passenger|another driver)\\b.*")) return matched;
+        if (s.matches(".*\\b(?:" + OTHER + "|another driver)\\b.*")) return matched;
+        // A passenger can be the object of transport, or the subject of the impairment report.
+        // Consume an object only when the qualifier clearly refers back to the driver.
+        s = s.replaceFirst("\\b(driving|transporting|carrying) (?:a |the |my )?passengers? while ", "$1 while ");
+        if (s.matches(".*\\bpassengers?\\b.*")) return matched;
         // Remove only the qualified phrase so independent or contradictory evidence remains visible.
         var qualified = QUALIFIED_IMPAIRMENT.matcher(s);
         while (qualified.find()) {
