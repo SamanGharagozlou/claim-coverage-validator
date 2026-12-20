@@ -7,7 +7,19 @@ import java.util.List;
 interface ClaimReviewer {
     int MAX_FINDINGS = 6;
 
-    enum Topic { PAID_WORK, WRITTEN_ENDORSEMENT, THIRD_PARTY_INSURANCE }
+    enum Topic { PAID_WORK, WRITTEN_ENDORSEMENT, THIRD_PARTY_INSURANCE, RACE_PARTICIPATION, INTENTIONAL_DAMAGE }
+    enum Profile {
+        STANDARD("claim-review-v1", Topic.PAID_WORK, Topic.WRITTEN_ENDORSEMENT, Topic.THIRD_PARTY_INSURANCE),
+        NARRATIVE("narrative-review-v1", Topic.RACE_PARTICIPATION, Topic.INTENTIONAL_DAMAGE);
+
+        final String version;
+        final List<Topic> topics;
+
+        Profile(String version, Topic... topics) {
+            this.version = version;
+            this.topics = List.of(topics);
+        }
+    }
     enum Actor { DRIVER, THIRD_PARTY, UNKNOWN }
     enum Polarity { AFFIRMED, NEGATED, UNKNOWN }
     enum Time { AT_INCIDENT, BEFORE_INCIDENT, AFTER_INCIDENT, UNKNOWN }

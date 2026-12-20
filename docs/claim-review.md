@@ -2,9 +2,11 @@
 
 [Back to the README](../README.md)
 
-The default is `off`. The external model extracts candidate evidence. Java decides whether a finding warrants review. See the [five-case results](#live-review-on-five-synthetic-claims) for one useful referral and one rejected response.
+The default is `off`. The external model extracts candidate evidence. Java decides whether a finding warrants review. The [six-case narrative trial](#live-narrative-results) and [five-case commercial and insurance trial](#live-review-on-five-synthetic-claims) test different questions.
 
 The three endpoints work without credentials or inference access, even if an API key happens to be present. The packaged service binds to loopback by default. Keep it local and use synthetic reports only.
+
+Choose one profile at a time. The original `anthropic` profile checks paid work, written permission and third-party insurance. The [narrative experiment](#narrative-review) uses a separate prompt, schema and approval list for two different questions.
 
 ## Reproduce the experiment offline
 
@@ -35,6 +37,8 @@ These are development fixtures. A stub tests the protocol and decision safeguard
 
 ## Data flow and limits
 
+The following describes the original `anthropic` profile.
+
 1. Java looks up typed uploads, checks linkage and runs the existing rules. Review runs only on validation, including eligible HIGH results. It skips unusable references, invalid policy prerequisites, dates outside the period, unrelated decisive denials and policies without a relevant commercial-use clause or insurance-dependent waiver.
 2. The server checks the SHA-256 digest of the exact UTF-8 bytes of the decoded claim string before external extraction. Digest approval controls disclosure only. Policy contents, opaque IDs and the baseline decision stay local. The selector sends numbered, relevant narrative passages, including wrapped qualifiers. Java reads structured insurance answers such as `Third party insured: Yes` locally and retains their citations. It sends relevant prose about insurance dates or conflicting accounts for review. A model finding that cites an unsent line invalidates the response. It omits administrative fields and blocks selected passages containing unsupported characters, digits or sensitive markers. A human must still review every synthetic file. These filters cannot reliably detect every identifier or secret in prose.
 3. The [Messages API](https://platform.claude.com/docs/en/api/messages/create) adapter uses `POST https://api.anthropic.com/v1/messages`, `anthropic-version: 2026-10-21` and [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) with a static closed schema. Prompt `claim-review-v1` separates instructions from untrusted passage JSON. No tools, redirects, streaming, model substitution or request replay. At most one request per eligible validation. **Repeating validation can incur another charge.**
@@ -54,6 +58,56 @@ Java can keep a supported assessment, add a specific question to an existing rev
 | 503 | Connection failure, timeout, upstream 408, 429 or 5xx |
 
 Technical errors return a fixed error message and no assessment. Empty or corroborating findings preserve the original response. Operational logging is limited to configured model, prompt version, elapsed time, token counts when available and transport outcome. Keep HTTP tracing, header logging and request-body logging disabled.
+
+## Narrative review
+
+“Against the clock” can imply competition even when the report never mentions a race. “I wanted to reach the exit” can appear next to a description of a wreck without implying intent to cause damage. The experiment asks who did what, at what time and with what qualification. The provider receives eligible prose without a competition or intent keyword filter. Java checks the response against the original lines before it considers a referral.
+
+Run the [six fixed cases](../src/test/java/io/github/samangharagozlou/claimcoverage/NarrativeTrial.java) from the repository root with Java 21 and Python 3. No server, credentials or provider requests are needed.
+
+```sh
+./mvnw -B clean verify
+python3 -B evaluation/narrative_trial.py
+```
+
+| What changes | Refer for review | Keep the original result |
+|---|---|---|
+| Actor | Insured driver trying for the fastest lap | Other driver doing so |
+| Timing | Competing to reach the finish line at impact | Same activity last year |
+| Intent | Driver wanted to wreck the car | Driver wanted to reach the exit and lost control |
+
+The standard deductible is EUR 375.50 in the three controls. For a referral the target is UNCERTAIN, an unresolved policy clause, LOW confidence and no amount. The offline runner supplies the expected findings directly to check how Java handles each case.
+
+### Live narrative results
+
+On 21 December 2026, the Java adapter made one request per example using `claude-sonnet-5-5` and prompt `narrative-review-v1`. All six requests completed. Rules alone returned COVERED for every case. With live extraction, Java referred the three cases that needed a second look and left the three controls unchanged.
+
+| Method | Exact finding lists | Matching assessment outcomes |
+|---|---:|---:|
+| Rules alone | No extraction | 3/6 |
+| Scripted findings | Supplied by the test | 6/6 |
+| Live extraction | 6/6 | 6/6 |
+
+Five responses each contained one finding with an exact source quote. The sixth correctly returned an empty list. In that account the driver wanted to reach the exit and then lost control. The word “wanted” referred to the destination. The driver expressed no intent to cause damage.
+
+Java flagged the two current competition accounts under Article 8.2 and the stated intent to wreck the car under Article 8.1. All three clauses were UNRESOLVED for human review. The other driver's activity, the previous year's event and the accidental collision retained coverage and the EUR 375.50 deductible.
+
+The adapter reported 5,557 input tokens and 917 output tokens in total. Median adapter time was 2.248 seconds per request, ranging from 1.227 to 3.211 seconds.
+
+**Scope.** These six handpicked development cases test three specific distinctions. A single run cannot establish accuracy on unseen claims, repeatability or the frequency of unnecessary referrals. The trial exercises the Java review path directly. It does not measure end-to-end HTTP latency.
+
+### Running the live trial
+
+For an authorized live check only, run `python3 -B evaluation/narrative_trial.py --live` in a private terminal after the offline check. Inspect the preview. Press Return to cancel. Continuing requires the exact confirmation and a hidden local key. The runner verifies the selected claim text against each preview and sends at most six paid requests per invocation, one per example, to the same adapter. No policy, targets or baseline results enter the prompt. Any provider or validation error stops the trial without retry. Repeating the command can incur new charges.
+
+Read `facts` as exact matches to the expected finding list, including actor, polarity, timing and verbatim source. Read `outcomes` as matches to the decision, referral, amount and exclusion targets. Count unfinished cases as misses. A correct outcome with a wrong extracted fact is still an extraction error. The test runner lives outside the application JAR.
+
+### Narrative safeguards
+
+- `anthropic-narrative` uses `narrative-review-v1` and a separate digest list because it can disclose a broader range of prose. The existing transport, size limits and error responses apply. Use only individually inspected synthetic inputs. These filters cannot guarantee anonymity.
+- The profile skips firm denials, known non-drivers, missing collision or vehicle evidence and policies without a supported intent or competition term. It considers only complete, single-line incident narratives or unrecognized passages. It omits structured fields, wrapped passages, digits and sensitive markers. Detected instruction language in a candidate line blocks review. Skipped text may contain important context.
+- The closed schema admits only `RACE_PARTICIPATION` and `INTENTIONAL_DAMAGE`. A quote must exactly match a sent line. Java checks wording, subject, timing and negation. An invalid finding rejects the batch. These checks can miss subtle errors or reject a valid paraphrase.
+- Only a driver finding at incident time with affirmative or uncertain polarity can raise a new question. Java looks up the clause in the policy and keeps existing exclusions. A model cannot apply an exclusion, lift an existing review or award money. Human review must resolve any new question. An empty answer leaves the baseline unchanged, including any errors.
 
 ## Live review on five synthetic claims
 
@@ -77,13 +131,14 @@ An earlier diagnostic exposed an actor mismatch on a structured insurance answer
 
 ## Optional live configuration
 
-Live review requires separate spending approval and confirmation of an authorized API workspace. Never enable it for real claims, confidential documents or private checks. Use server process environment variables only. Do not put keys in command lines, examples, logs, Git, CI or chat.
+Live review requires separate spending approval and confirmation of an authorized API workspace. Never enable it for real claims, confidential documents or private checks. For the server, use process environment variables only. The standalone narrative trial prompts locally instead. Do not put keys in command lines, examples, logs, Git, CI or chat.
 
 | Setting | Server behavior |
 |---|---|
-| `CLAIM_REVIEW_MODE` | Unset or `off` for offline use. Explicit `anthropic` requires `127.0.0.1`, approved digests and a key at startup. |
+| `CLAIM_REVIEW_MODE` | Unset or `off` for offline use. Both `anthropic` and `anthropic-narrative` require `127.0.0.1`, approved digests and a key at startup. |
 | `CLAIM_REVIEW_MODEL` | Defaults to `claude-sonnet-5-5`. Check [model availability](https://platform.claude.com/docs/en/models/overview) for the approved workspace. |
-| `CLAIM_REVIEW_ALLOWLIST` | Comma-separated lowercase SHA-256 digests of 1–100 operator-reviewed synthetic claim bodies. No spaces. |
+| `CLAIM_NARRATIVE_ALLOWLIST` | Only for `anthropic-narrative`. Same format as below. Approval for the original profile does not carry over. |
+| `CLAIM_REVIEW_ALLOWLIST` | Only for `anthropic`. Comma-separated lowercase SHA-256 digests of 1–100 operator-reviewed synthetic claim bodies. No spaces. |
 | `ANTHROPIC_API_KEY` | Supply privately through the process environment only for an authorized live run. |
 
 To approve an invented fixture, inspect its complete contents and run `shasum -a 256 examples/review/driver.txt` or the equivalent for the new file. Put only its digest in the operator's allowlist and restart. Upload with `jq -Rs` so trailing newlines survive. Changing a single byte requires new approval. No REST field can configure the provider or authorize disclosure.

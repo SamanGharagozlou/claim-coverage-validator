@@ -23,8 +23,14 @@ import static io.github.samangharagozlou.claimcoverage.ReviewEvidence.Supported;
 final class ClaimReview {
     private final ClaimReviewer provider;
     private final Set<String> approved;
+    private final Profile profile;
 
     ClaimReview(ClaimReviewer provider, Set<String> approved) {
+        this(provider, approved, Profile.STANDARD);
+    }
+
+    ClaimReview(ClaimReviewer provider, Set<String> approved, Profile profile) {
+        this.profile = profile;
         this.provider = provider;
         this.approved = Set.copyOf(approved);
     }
@@ -32,16 +38,23 @@ final class ClaimReview {
     static ClaimReview configure(Function<String, String> env, String address) {
         String mode = env.apply("CLAIM_REVIEW_MODE");
         if (mode == null || mode.equals("off")) return new ClaimReview(null, Set.of());
-        if (!mode.equals("anthropic") || !"127.0.0.1".equals(address)) {
+        Profile profile = switch (mode) {
+            case "anthropic" -> Profile.STANDARD;
+            case "anthropic-narrative" -> Profile.NARRATIVE;
+            default -> throw new IllegalArgumentException("Invalid review mode");
+        };
+        if (!"127.0.0.1".equals(address)) {
             throw new IllegalArgumentException("Invalid review mode or non-loopback server address");
         }
-        String digests = env.apply("CLAIM_REVIEW_ALLOWLIST");
+        String digests = env.apply(profile == Profile.NARRATIVE
+                ? "CLAIM_NARRATIVE_ALLOWLIST" : "CLAIM_REVIEW_ALLOWLIST");
         if (digests == null || !digests.matches("[a-f0-9]{64}(,[a-f0-9]{64}){0,99}")) {
             throw new IllegalArgumentException("Expected approved synthetic claim digests");
         }
         String model = env.apply("CLAIM_REVIEW_MODEL");
-        var adapter = new AnthropicReviewer(model == null ? "claude-sonnet-5-5" : model, env.apply("ANTHROPIC_API_KEY"));
-        return new ClaimReview(adapter, Set.copyOf(Arrays.asList(digests.split(","))));
+        var adapter = new AnthropicReviewer(model == null ? "claude-sonnet-5-5" : model,
+                env.apply("ANTHROPIC_API_KEY"), profile);
+        return new ClaimReview(adapter, Set.copyOf(Arrays.asList(digests.split(","))), profile);
     }
 
     static String digest(String text) {
@@ -61,6 +74,10 @@ final class ClaimReview {
                 || policy.grant() == null || policy.period() == null || policy.deductible() == null
                 || claim.incidentDate() == null || claim.incidentDate().isBefore(policy.period().start())
                 || claim.incidentDate().isAfter(policy.period().end())) return base;
+
+        if (profile == Profile.NARRATIVE) {
+            return NarrativeReview.apply(provider, approved, original, policy, claim, base);
+        }
 
         var commercial = Stream.of(Rule.COMMERCIAL, Rule.HIRE).filter(policy.clauses()::containsKey)
                 .map(policy.clauses()::get).toList();
