@@ -25,7 +25,7 @@ final class CoverageRules {
         THIRD_PARTY, NO_THIRD_PARTY, IDENTIFIED, UNIDENTIFIED, INSURED, UNINSURED, INACTIVE_POLICY_AT_INCIDENT,
         STATIONARY, MOVING, REAR_ENDED, ADMISSION, NO_FAULT, AT_FAULT,
         TRACK, CIRCUIT, CLOSED_CIRCUIT, COMPETITIVE, NONCOMPETITIVE, PARTICIPATION_UNCLEAR, UNTIMED, PAID_USE,
-        PAID_DELIVERY, NO_PAID_DELIVERY, DELIVERY_PAYMENT_UNCLEAR, COMMERCIAL_TIMING_UNCLEAR,
+        PAID_DELIVERY, NO_PAID_DELIVERY, DELIVERY_PERMISSION, DELIVERY_PAYMENT_UNCLEAR, COMMERCIAL_TIMING_UNCLEAR,
         INTENTIONAL, ACCIDENTAL, COMMERCIAL, PRIVATE, ENDORSED, NO_ENDORSEMENT,
         IMPAIRED, NO_ALCOHOL, DRUGS, NO_DRUGS, BAC_UNKNOWN, FIRST_PERSON_DRIVER, BELONGINGS,
         TESTED_HOLDER, NON_DRIVER, POSITIVE_DRUG_SCREEN, SINGLE_VEHICLE
@@ -153,9 +153,19 @@ final class CoverageRules {
         var evidence = Stream.concat(policy.evidence().stream(), claim.evidence().stream()).toList();
         List<String> issues = prerequisites(policy, claim);
         if (!issues.isEmpty()) {
-            var candidates = ExclusionRules.impairmentCandidates(policy, claim);
-            return new Assessment(UNCERTAIN, policy.grant(), candidates, null, evidence, Confidence.LOW,
-                    "Review required. Verify " + String.join(", ", issues) + ".", true);
+            var candidates = new ArrayList<>(ExclusionRules.impairmentCandidates(policy, claim));
+            String notes = "Review required. Verify " + String.join(", ", issues) + ".";
+            // Preserve relevant questions without applying exclusions to an incomplete claim.
+            if (issues.stream().allMatch(issue -> issue.startsWith("unsupported CLAIM line "))) {
+                var provisional = ExclusionRules.evaluate(policy, claim);
+                for (Exclusion e : provisional.exclusions()) {
+                    var candidate = new Exclusion(e.clause(), Status.UNRESOLVED);
+                    if (!candidates.contains(candidate)) candidates.add(candidate);
+                }
+                if (provisional.applied()) notes += " Verify the indicated exclusions against the incomplete account.";
+                else if (!provisional.exclusions().isEmpty()) notes += " " + provisional.notes().strip();
+            }
+            return new Assessment(UNCERTAIN, policy.grant(), candidates, null, evidence, Confidence.LOW, notes, true);
         }
 
         Period period = policy.period();

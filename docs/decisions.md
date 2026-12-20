@@ -68,3 +68,20 @@ The rules require a usable pair, period, date, grant, standard deductible and ev
 For waivers requiring insurance, an unqualified affirmative report is taken to describe the incident. A former insurer or expired policy alone leaves replacement coverage open. Explicit absence of current insurance retains the standard deductible. A policy active at impact can qualify even if it expired later, as can an active replacement. Unknown validity keeps an otherwise covered loss covered and sends the deductible for review. A waiver without an insurance prerequisite does not need this evidence.
 
 Keep the timing and replacement details together in the third-party field or the same narrative sentence. Use relative timing such as `before the collision` or `active at impact`. The service does not check insurer records or reconstruct a sequence of policies from separate dates.
+
+### Following evidence across statements
+
+The parser handles one incident per claim. It keeps the original passages when an account mentions a delivery fee and a trip to a buyer in separate statements. These indirect clues can raise a commercial-use question. A reported insurer-issued delivery endorsement with a date strictly before the incident can resolve that question. An issuance date on the same day leaves the order uncertain. The service assumes a matching prior endorsement continued in force unless it recognizes contrary evidence. It does not check insurer records or extend a delivery endorsement to paid rides.
+
+For example, consider an otherwise eligible collision with the other driver's insurance unknown.
+
+| Delivery evidence | Coverage | What the reviewer needs |
+|---|---|---|
+| A customer delivery and fee with permission unclear | UNCERTAIN | Verify the commercial use and prior permission |
+| The same facts with an applicable prior written delivery endorsement | COVERED | Verify the other driver's insurance before deciding the waiver |
+
+The parser also distinguishes an initial refusal to share a name from a later police identification. A short sequence of statements about the same driver can link that identification to an insurer's confirmation of cover at impact. A search in progress does not establish identity. The supported patterns assume a single other driver and cannot reliably resolve arbitrary pronouns or multiple speakers.
+
+If unrecognized claim text is the only issue with prerequisites, the result stays UNCERTAIN. Supported exclusion candidates are shown as UNRESOLVED so the reviewer can inspect them. Unfamiliar policy clauses still block automatic decisions. A blood sample with an unattributed per-mille result can prompt an attribution question but cannot establish driver BAC on its own.
+
+See [narrative tests](../src/test/java/io/github/samangharagozlou/claimcoverage/NarrativeEvidenceTest.java) for supported wording and counterexamples. These rules run locally. Provider selection and data disclosure limits are unchanged.
