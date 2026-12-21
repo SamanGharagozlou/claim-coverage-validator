@@ -8,7 +8,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-import static io.github.samangharagozlou.claimcoverage.Assessment.Source.*;
+import static io.github.samangharagozlou.claimcoverage.DocumentStore.Source.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DocumentStoreTest {

@@ -1,6 +1,0 @@
-Policy number: ORBIT/008
-Incident date: 2028-06-05
-Incident type: Collision
-Losses claimed: Insured vehicle and personal belongings
-Description: I collided with a fallen tree. No third party was involved.
-Police report: No alcohol or drugs were involved.

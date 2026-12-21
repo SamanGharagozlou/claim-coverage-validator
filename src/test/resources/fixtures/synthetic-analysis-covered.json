@@ -1,0 +1,42 @@
+{
+  "policy": {
+    "policy_number": {"value": "TM-2025-0001", "quote": "Policy Number:     TM-2025-0001"},
+    "period": {"start": "2025-03-01", "end": "2026-02-28", "quote": "1 March 2025 - 28 February 2026"},
+    "deductible": {"amount": "300.00", "currency": "EUR", "quote": "Deductible:        EUR 300.00"},
+    "waiver_condition": "No deductible applies when another road user is fully at fault, is identified, and is insured."
+  },
+  "claim": {
+    "policy_number": {"value": "TM-2025-0001", "quote": "Policy Number:     TM-2025-0001"},
+    "incident_date": {"value": "2025-06-09", "quote": "Date of Incident:  9 June 2025"}
+  },
+  "coverages": [
+    {"article": "2.1", "reason": "No liability towards another party is claimed.", "status": "DOES_NOT_APPLY",
+     "policy_quote": "Article 2.1 - Liability towards third parties up to EUR 2,500,000", "claim_quote": ""},
+    {"article": "2.2", "reason": "The insured car was damaged in a collision with a van.", "status": "APPLIES",
+     "policy_quote": "Article 2.2 - Own damage caused by collision, storm or hail",
+     "claim_quote": "a reversing delivery van hit the left side"},
+    {"article": "2.3", "reason": "Nothing was stolen.", "status": "DOES_NOT_APPLY",
+     "policy_quote": "Article 2.3 - Theft of the insured car", "claim_quote": ""}
+  ],
+  "exclusions": [
+    {"article": "4.1", "reason": "The damage was caused by another driver, not deliberately by the insured.", "status": "DOES_NOT_APPLY",
+     "policy_quote": "Article 4.1 - Damage caused deliberately by the insured", "claim_quote": "The van driver accepted full responsibility in writing."},
+    {"article": "4.2", "reason": "The car was parked; no one insured was driving and no alcohol is mentioned.", "status": "DOES_NOT_APPLY",
+     "policy_quote": "Article 4.2 - Driving with a blood alcohol level above 0.2", "claim_quote": "The insured car was parked"},
+    {"article": "4.3", "reason": "The claim does not mention any speed contest.", "status": "DOES_NOT_APPLY",
+     "policy_quote": "Article 4.3 - Use of the car in organised speed contests", "claim_quote": ""}
+  ],
+  "thresholds": [
+    {"article": "4.2", "measure": "blood alcohol level", "operator": "GT", "limit": "0.2",
+     "policy_quote": "blood alcohol level above 0.2", "observed": "", "subject": "UNKNOWN",
+     "same_unit": "UNKNOWN", "claim_quote": ""}
+  ],
+  "waiver": {
+    "not_at_fault": "YES", "third_party_identified": "YES", "third_party_insured": "YES",
+    "claim_quotes": ["The van driver accepted full responsibility in writing.", "Identified, insured with ExampleSure"]
+  },
+  "loss_items": [
+    {"item": "left door", "reason": "Collision damage to the insured car.", "status": "COVERED", "claim_quote": "left door"},
+    {"item": "mirror", "reason": "Collision damage to the insured car.", "status": "COVERED", "claim_quote": "mirror"}
+  ]
+}

@@ -1,0 +1,5 @@
+[
+ {"id": "H1-your-own-case", "policy": "policy.txt", "claim": "claim-a.txt",
+  "claim_edits": [["text that exists in claim A", "your new text"]],
+  "expect": ["COVERED"], "why": "Write 3-4 cases like this yourself; do not show them to Claude"}
+]

@@ -1,9 +1,0 @@
-Claim report
-Policy number: ORBIT/008
-Date of incident: April 4, 2028
-Description:
-My car was stationary in the ferry queue when it was
-hit from behind by another car. The other driver admitted fault.
-Damage: Rear bumper of my car
-Third party identified: Yes
-Third party insured: Yes

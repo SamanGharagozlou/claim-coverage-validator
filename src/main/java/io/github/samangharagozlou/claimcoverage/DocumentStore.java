@@ -5,10 +5,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-import static io.github.samangharagozlou.claimcoverage.Assessment.Source;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class DocumentStore {
+    enum Source { POLICY, CLAIM }
+
     record Document(String id, Source source, String text) {}
 
     static final class TooLarge extends RuntimeException {}

@@ -1,10 +1,11 @@
+# Allowlist: only what the build needs enters the Docker context.
+# Nothing else (samples, evaluation cases, secrets, IDE files) can reach the image.
 **
 !mvnw
 !pom.xml
 !.mvn/wrapper/maven-wrapper.properties
 !src/main/java/io/github/samangharagozlou/claimcoverage/*.java
+!src/main/java/io/github/samangharagozlou/claimcoverage/llm/*.java
+!src/main/java/io/github/samangharagozlou/claimcoverage/decision/*.java
 !src/main/resources/application.properties
-!src/main/resources/static/review.html
-!src/main/resources/static/review.css
-!src/main/resources/static/review.js
-!src/main/resources/static/review-examples.json
+!src/main/resources/prompts/*.txt

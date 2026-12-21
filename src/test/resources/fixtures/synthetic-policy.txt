@@ -1,0 +1,22 @@
+Tulip Mutual - Private Car Policy
+
+ Policy Number:     TM-2025-0001
+ Policy Holder:     Sam Example
+ Insured Car:       Toyota Yaris (2019)
+
+ Period of Cover:   1 March 2025 - 28 February 2026
+ Deductible:        EUR 300.00
+
+ Cover:
+   Article 2.1 - Liability towards third parties up to EUR 2,500,000
+   Article 2.2 - Own damage caused by collision, storm or hail
+   Article 2.3 - Theft of the insured car
+
+ Exclusions:
+   Article 4.1 - Damage caused deliberately by the insured
+   Article 4.2 - Driving with a blood alcohol level above 0.2
+   Article 4.3 - Use of the car in organised speed contests
+
+ Special Conditions:
+   No deductible applies when another road user is fully at fault,
+   is identified, and is insured.
