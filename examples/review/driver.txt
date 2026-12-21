@@ -1,8 +1,0 @@
-Policy number: ORBIT/008
-Incident date: 2028-07-14
-Incident type: Collision
-Damage: Insured vehicle
-I was driving parcels across town for a courier fee.
-I was not at fault.
-Third party identified: Yes
-Third party insured: Yes

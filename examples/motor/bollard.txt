@@ -1,7 +1,0 @@
-Policy number: ORBIT/008
-Incident date: 2028-07-12
-Narrative: I was driving the insured vehicle when I collided with a bollard.
-The police measured my BAC at 0.78‰.
-Damage: Insured vehicle
-Police summary: BAC 0.780‰.
-No third party was involved.

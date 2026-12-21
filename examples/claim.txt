@@ -1,6 +1,0 @@
-Policy number: DEMO-MOTOR-7
-Incident date: 2026-08-03
-Incident type: Collision
-Damage: Insured vehicle
-Driver: Policyholder
-Police observation: The policyholder's BAC was 0.80.

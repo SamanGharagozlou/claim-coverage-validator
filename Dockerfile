@@ -13,6 +13,5 @@ FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY --from=build /workspace/target/claim-coverage-validator-*.jar /app/service.jar
 USER 10001:10001
-ENV CLAIM_REVIEW_MODE=off
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/service.jar", "--server.address=0.0.0.0"]

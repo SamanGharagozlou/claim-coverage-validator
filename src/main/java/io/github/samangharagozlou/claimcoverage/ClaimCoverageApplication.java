@@ -4,7 +4,9 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
-import org.springframework.core.env.Environment;
+import io.github.samangharagozlou.claimcoverage.decision.ValidationService;
+import io.github.samangharagozlou.claimcoverage.llm.AnthropicClaimAnalyzer;
+import io.github.samangharagozlou.claimcoverage.llm.ClaimAnalyzer;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.PropertyNamingStrategies;
@@ -18,9 +20,22 @@ public class ClaimCoverageApplication {
         SpringApplication.run(ClaimCoverageApplication.class, args);
     }
 
+    /** The real model. Tests replace this bean with a fake. */
     @Bean
-    ClaimReview claimReview(Environment settings) {
-        return ClaimReview.configure(System::getenv, settings.getProperty("server.address"));
+    ClaimAnalyzer claimAnalyzer() {
+        return AnthropicClaimAnalyzer.fromEnvironment(System::getenv);
+    }
+
+    /**
+     * CLAIM_CONFIRM_PAYOUTS=false turns off the second model run for COVERED and PARTIAL
+     * decisions (cheaper, less safe). It is on by default.
+     */
+    @Bean
+    ValidationService validationService(ClaimAnalyzer analyzer) {
+        String model = System.getenv("CLAIM_MODEL");
+        boolean confirm = !"false".equalsIgnoreCase(String.valueOf(System.getenv("CLAIM_CONFIRM_PAYOUTS")).strip());
+        return new ValidationService(analyzer, model == null || model.isBlank() ? AnthropicClaimAnalyzer.DEFAULT_MODEL
+                : model.strip(), AnthropicClaimAnalyzer.PROMPT_VERSION, confirm);
     }
 
     @Bean

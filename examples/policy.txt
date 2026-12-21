@@ -1,5 +1,0 @@
-Policy number: DEMO-MOTOR-7
-Coverage period: 2026-01-01 to 2026-12-31
-Deductible: EUR 300.00
-Article 7.1 - Collision damage to the insured vehicle is covered.
-Article 9.4 - Excluded if the policyholder was driving with BAC > 0.60.

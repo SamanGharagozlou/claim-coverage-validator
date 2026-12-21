@@ -3,6 +3,9 @@ package io.github.samangharagozlou.claimcoverage;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
+import io.github.samangharagozlou.claimcoverage.llm.FakeClaimAnalyzer;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.ByteArrayInputStream;
@@ -20,7 +23,9 @@ import static org.junit.jupiter.api.Assertions.*;
         "coverage.max-request-bytes=512", "coverage.max-document-bytes=256",
         "coverage.max-documents=2", "coverage.max-stored-bytes=512"
 })
+@Import(FakeModelConfig.class)
 class CapacityApiTest {
+    @Autowired FakeClaimAnalyzer model;
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final HttpClient CLIENT = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     @LocalServerPort int port;
@@ -83,6 +88,8 @@ class CapacityApiTest {
             assertFalse(error.contains("private-marker"));
         }
         String pair = JSON.writeValueAsString(Map.of("policy_id", pid, "claim_id", cid));
-        assertEquals("COVERED", JSON.readTree(post("validate", pair, false, 200)).get("decision").asString());
+        // The fake's quotes do not match these documents, so the honest answer is UNCERTAIN.
+        model.alwaysJson(FakeClaimAnalyzer.fixture("synthetic-analysis-covered.json"));
+        assertEquals("UNCERTAIN", JSON.readTree(post("validate", pair, false, 200)).get("decision").asString());
     }
 }
