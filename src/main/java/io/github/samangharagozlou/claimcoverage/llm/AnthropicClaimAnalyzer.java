@@ -68,6 +68,10 @@ public final class AnthropicClaimAnalyzer implements ClaimModel {
      * service still starts and explains what is missing.
      */
     public static ClaimModel fromEnvironment(Function<String, String> env) {
+        // Load both prompts now, even without a key: a missing prompt must fail at startup,
+        // not at the first real claim.
+        loadPrompt(PROMPT_VERSION);
+        loadPrompt(CHALLENGE_VERSION);
         String key = env.apply("ANTHROPIC_API_KEY");
         if (key == null || key.isBlank()) return new Unconfigured();
         String model = env.apply("CLAIM_MODEL");
