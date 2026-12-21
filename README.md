@@ -165,19 +165,29 @@ The key metric is the **false approval rate**: how often a claim that should not
 
 The repeated run did not help, because it made the same mistake: correlated errors. The fix was a general prompt rule, found by the evaluation. In these runs the adversarial check never had to step in; it is a second line of defence, and its value is not yet measured.
 
-### Full run (prompt v2, 24 cases × 3 runs, `claude-sonnet-5-5`)
+### Final run (prompt v2, 29 cases × 3 runs, `claude-sonnet-5-5`)
+
+The 24 development cases plus 5 **held-out cases**, written after the prompt was frozen and never used for tuning: a theft, a drink-driving claim in Dutch with "1,2 promille", a hit-and-run where the other driver is not identified, paid pizza delivery, and a claim without an incident date.
 
 | Metric | Result |
 |---|---|
-| Correct runs | 70 / 72 (97%) |
-| **False approvals** | **0 / 45** |
-| False denials | 0 / 24 |
-| Needless `UNCERTAIN` (clear case sent to a human) | 2 / 45: the timed-race-with-trophy case, which should be `NOT_COVERED` |
-| Same answer in every run | 23 / 24 cases |
+| Correct runs | 83 / 87 (95%) |
+| **False approvals** | **0 / 54** |
+| False denials | 0 / 30 |
+| Held-out cases | **15 / 15 correct**, same answer in every run |
+| Needless `UNCERTAIN` (clear case sent to a human) | 4 / 54 (7%), see below |
+| Same answer in every run | 27 / 29 cases |
 | Model calls per validation | 1.3 on average (payouts use 2) |
-| Latency | median 14 s, max 23 s |
+| Latency | median 14 s, max 24 s |
 
-**Limits of these numbers.** 24 cases is small, I wrote them myself, and all are variants of the same policy and three claims. They show the design behaves as intended on known risks; they do **not** estimate real-world accuracy. Real accuracy needs a few hundred claims labelled by adjusters. Some cases were kept hidden during development and run only at the end: _results to be added_.
+All 4 misses are in the safe direction: a human reviews a claim the system could have decided.
+
+- **Timed race with a trophy** (should be `NOT_COVERED`): `UNCERTAIN` in 2 of 3 runs. The model hedged ("resembles a time trial"). This is the cost of the more careful prompt v2. I accept it: a needless review costs minutes, a false approval costs money.
+- **BAC exactly 0.5** (should be `COVERED`; the limit is *above* 0.5): `UNCERTAIN` in 2 of 3 runs, while an earlier run gave `COVERED` 3 of 3. The model marked the exclusion `UNCLEAR` and wrote that comparing the numbers is "for software". Code compared correctly, but it cannot tell whether that `UNCLEAR` is *only* about the number (the clause also excludes "any controlled substance"), so it sends the claim to a human. **The fix I would ship next:** the model states the type of doubt (for example `NUMERIC_ONLY` or `OTHER`), and code settles numeric-only doubts itself. It ships only if a new evaluation shows fewer needless reviews and still zero false approvals.
+
+These two cases also show why every case runs several times: a single run would have hidden both.
+
+**Limits of these numbers.** 29 cases is small. All are variants around one motor policy, and they were written by me with an AI assistant, not by independent adjusters. The held-out cases were written after the prompt was frozen, but not by an independent person. These results show the design behaves as intended on known risks; they do **not** estimate real-world accuracy. That needs a few hundred real claims labelled by adjusters, with error rates reported per claim type.
 
 ## Configuration
 
