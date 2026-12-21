@@ -179,14 +179,21 @@ final class CoverageRules {
             return new Assessment(NOT_COVERED, policy.grant(), evaluation.exclusions(), null, evidence,
                     Confidence.HIGH, evaluation.notes() + "Collision coverage is excluded.", false);
         }
-        if (!evaluation.exclusions().isEmpty()) {
-            return new Assessment(UNCERTAIN, policy.grant(), evaluation.exclusions(), null, evidence,
-                    Confidence.LOW, evaluation.notes() + "Review required.", true);
-        }
-
-        // The belongings clause has component scope. A claim-wide exclusion above overrides both items.
+        // A firm claim-wide denial above overrides both items. A question about the vehicle
+        // does not erase an independently excluded item, whether raised locally or by review.
         boolean mixed = claim.has(Fact.BELONGINGS);
         String belongings = policy.clauses().get(Rule.BELONGINGS);
+        if (!evaluation.exclusions().isEmpty()) {
+            var pending = new ArrayList<>(evaluation.exclusions());
+            String notes = evaluation.notes();
+            if (mixed && belongings != null) {
+                pending.addFirst(new Exclusion(belongings, Status.APPLIED));
+                notes += belongings + " excludes personal belongings. Vehicle coverage remains unresolved. ";
+            }
+            return new Assessment(UNCERTAIN, policy.grant(), List.copyOf(pending), null, evidence,
+                    Confidence.LOW, notes + "Review required.", true);
+        }
+
         if (mixed && belongings == null) {
             return new Assessment(UNCERTAIN, policy.grant(), List.of(), null, evidence, Confidence.LOW,
                     evaluation.notes() + "Verify coverage of the separately claimed personal belongings.", true);

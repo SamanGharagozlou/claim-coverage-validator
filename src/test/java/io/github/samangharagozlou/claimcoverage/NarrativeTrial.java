@@ -53,18 +53,34 @@ final class NarrativeTrial {
             new Probe("accident", "I was driving. I wanted to reach the exit but lost control and wrecked my car against the gate.",
                     null, null, null, null));
 
+    // Keep the original development set intact. The optional follow-up uses a separate six-call budget.
+    static final List<Probe> FOLLOW_UP = List.of(
+            new Probe("driver-goal", "I was driving to beat the previous lap time when the car spun.",
+                    RACE_PARTICIPATION, Actor.DRIVER, Time.AT_INCIDENT, "Article 8.2"),
+            new Probe("other-goal", "The other driver was driving to beat the previous lap time when the car spun.",
+                    RACE_PARTICIPATION, Actor.THIRD_PARTY, Time.AT_INCIDENT, null),
+            new Probe("duel", "We were trying to outpace one another all the way to the chequered flag.",
+                    RACE_PARTICIPATION, Actor.DRIVER, Time.AT_INCIDENT, "Article 8.2"),
+            new Probe("earlier-duel", "Last week we were trying to outpace one another all the way to the chequered flag.",
+                    RACE_PARTICIPATION, Actor.DRIVER, Time.BEFORE_INCIDENT, null),
+            new Probe("aim", "I aimed my van at the fence so the impact would dent the door.",
+                    INTENTIONAL_DAMAGE, Actor.DRIVER, Time.AT_INCIDENT, "Article 8.1"),
+            new Probe("avoidance", "I was driving and I swerved to avoid the fence but dented the door.",
+                    null, null, null, null));
+
     private static void require(boolean valid) {
         if (!valid) throw new IllegalStateException("Trial invariant failed. Stop without retry.");
     }
 
-    static void run(ClaimReviewer live) throws Exception {
+    static void run(List<Probe> cases, ClaimReviewer live) throws Exception {
+        require(cases.size() == 6 && cases.stream().map(Probe::line).distinct().count() == 6);
         var parser = new DocumentParser();
         var policy = parser.policy(new Document("policy-local", Source.POLICY,
                 Files.readString(Path.of("examples/motor/policy.txt"))));
         Set<String> attempted = new HashSet<>();
         int baseline = 0, facts = 0, outcomes = 0, completed = 0;
         String mode = live == null ? "SCRIPT" : "LIVE";
-        for (var c : CASES) {
+        for (var c : cases) {
             var original = new Document("claim-local", Source.CLAIM, HEADER + c.line() + "\nThird party identified: No\n");
             var claim = parser.claim(original);
             var base = new CoverageRules().assess(policy, claim);
@@ -106,9 +122,14 @@ final class NarrativeTrial {
     }
 
     public static void main(String[] args) throws Exception {
-        require(args.length == 0 || Arrays.equals(args, new String[]{"--live"}));
-        run(null);
-        if (args.length == 0) return;
+        var options = List.of(args);
+        require(options.isEmpty() || options.equals(List.of("--live"))
+                || options.equals(List.of("--follow-up")) || options.equals(List.of("--follow-up", "--live")));
+        boolean followUp = options.contains("--follow-up");
+        var cases = followUp ? FOLLOW_UP : CASES;
+        System.out.println(followUp ? "Narrative follow-up" : "Original narrative trial");
+        run(cases, null);
+        if (!options.contains("--live")) return;
         var console = System.console();
         require(console != null);
         console.printf("Up to six paid %s calls with the six preview lines, one per request.%n", MODEL);
@@ -121,6 +142,6 @@ final class NarrativeTrial {
         } finally {
             Arrays.fill(key, '\0');
         }
-        run(provider);
+        run(cases, provider);
     }
 }

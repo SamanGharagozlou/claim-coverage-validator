@@ -78,11 +78,43 @@ python3 -B evaluation/narrative_trial.py
 
 The standard deductible is EUR 375.50 in the three controls. For a referral the target is UNCERTAIN, an unresolved policy clause, LOW confidence and no amount. The offline runner supplies the expected findings directly to check how Java handles each case.
 
-**Current offline replay.** Rules match four of six targets. Java flags the driver's stated aim to wreck the car. It still misses the fastest-lap referral and requests generic review for the finish-line account without identifying the competition clause. With the expected findings supplied, all six outcomes match. This checks how Java handles proposed evidence. It does not test extraction quality.
+### Current offline results
+
+Run `python3 -B evaluation/narrative_trial.py --follow-up` for six additional synthetic cases. The original cases remain available with no flags. Both sets use the same policy, evidence checks and scoring.
+
+| Six-case set | Rules alone | With scripted findings | What the findings add |
+|---|---:|---:|---|
+| Original | 5/6 | 6/6 | Identify the competition clause for the finish-line account |
+| Follow-up | 4/6 | 6/6 | Identify competition in a duel and intentional damage in the account of aiming at a fence |
+
+In each of the three mismatches, the rules already request review. The extra finding identifies the unresolved policy clause. A local rule now catches the driver's fastest-lap objective without a model call. The follow-up also checks attribution to another driver, an earlier event and an attempt to avoid damage.
+
+The scripted run supplies the expected findings directly. It tests the Java response to those findings. Measuring extraction requires a separate live run. Both sets are small development examples.
 
 ### Live narrative results
 
-These measurements predate the statement-level parser changes. The earlier behavior is available at [0804df3](https://github.com/SamanGharagozlou/claim-coverage-validator/tree/0804df3fbb7f50f2757f563c97a2d552a20e98ff). The revised parser has only been tested offline for this comparison.
+#### Follow-up with the revised parser
+
+On 21 December 2026, the adapter completed six requests using `claude-sonnet-5-5` and prompt `narrative-review-v1`. The [follow-up cases](../src/test/java/io/github/samangharagozlou/claimcoverage/NarrativeTrial.java) test three distinctions. Who was driving competitively? Was it happening at impact? Did the driver mean to cause damage?
+
+**All six coverage decisions and review flags stayed the same.** The rules matched four of six full assessment targets. With live extraction, Java matched all six. The difference was the question a claims handler would see in two cases.
+
+| Claim | Rules alone | With live extraction |
+|---|---|---|
+| Driver trying to beat a lap time | Review under Article 8.2 | Same |
+| Other driver doing so | Covered, EUR 375.50 | Same |
+| Drivers trying to outpace each other to the flag | Review, clause unidentified | Verify competition under Article 8.2 |
+| Same activity a week earlier | Covered, EUR 375.50 | Same |
+| Driver aiming at a fence to dent the door | Review, clause unidentified | Verify intent under Article 8.1 |
+| Driver swerving to avoid the fence | Covered, EUR 375.50 | Same |
+
+All three referrals stayed `UNCERTAIN` with no deductible amount. Java marked the relevant clauses `UNRESOLVED` for human review. Five responses contained one finding with an exact source quote. The avoidance case correctly returned an empty list. All six finding lists matched the expected topic, actor, polarity, timing and source where applicable.
+
+The adapter reported 5,552 input tokens and 1,533 output tokens. Median adapter time was 4.097 seconds per request, ranging from 1.556 to 4.581 seconds. These figures describe one run on six selected synthetic examples. They do not measure performance on unseen claims or end-to-end HTTP latency.
+
+#### Original trial with the earlier parser
+
+The following run used the original six cases before the statement-level parser changes. See [0804df3](https://github.com/SamanGharagozlou/claim-coverage-validator/tree/0804df3fbb7f50f2757f563c97a2d552a20e98ff) for that revision. The two live runs used different cases and parser versions, so their scores should be reported separately.
 
 On 21 December 2026, the Java adapter made one request per example using `claude-sonnet-5-5` and prompt `narrative-review-v1`. All six requests completed. Rules alone returned COVERED for every case. With live extraction, Java referred the three cases that needed a second look and left the three controls unchanged.
 
@@ -102,7 +134,7 @@ The adapter reported 5,557 input tokens and 917 output tokens in total. Median a
 
 ### Running the live trial
 
-For an authorized live check only, run `python3 -B evaluation/narrative_trial.py --live` in a private terminal after the offline check. Inspect the preview. Press Return to cancel. Continuing requires the exact confirmation and a hidden local key. The runner verifies the selected claim text against each preview and sends at most six paid requests per invocation, one per example, to the same adapter. No policy, targets or baseline results enter the prompt. Any provider or validation error stops the trial without retry. Repeating the command can incur new charges.
+For an authorized live check only, run `python3 -B evaluation/narrative_trial.py --live` for the original cases or `python3 -B evaluation/narrative_trial.py --follow-up --live` for the follow-up. Use a private terminal after the offline check. Inspect the preview. Press Return to cancel. Continuing requires the exact confirmation and a hidden local key. The runner verifies the selected claim text against each preview and sends at most six paid requests per invocation, one per example, to the same adapter. No policy, targets or baseline results enter the prompt. Any provider or validation error stops the trial without retry. Repeating the command can incur new charges.
 
 Read `facts` as exact matches to the expected finding list, including actor, polarity, timing and verbatim source. Read `outcomes` as matches to the decision, referral, amount and exclusion targets. Count unfinished cases as misses. A correct outcome with a wrong extracted fact is still an extraction error. The test runner lives outside the application JAR.
 

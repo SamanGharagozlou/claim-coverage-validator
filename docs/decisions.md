@@ -22,7 +22,7 @@ flowchart TD
     M --> A
 ```
 
-A claim-wide exclusion takes precedence over a decision about individual items. The supported mixed loss has two components. An unresolved amount can require a human even when the covered component is clear.
+A claim-wide exclusion takes precedence over a decision about individual items. For a valid mixed claim, a pending vehicle exclusion can coexist with an applied belongings exclusion. The overall result remains `UNCERTAIN` until the vehicle question is resolved. An unresolved amount can require a human even when the covered component is clear.
 
 ## What changes the result
 
@@ -73,7 +73,9 @@ Keep the timing and replacement details together in the third-party field or the
 
 A recognized sentence such as “It was raining.” used to hide an unsupported sentence on the same line. The parser now checks each statement separated by sentence punctuation and whitespace. It continues extracting later evidence and cites the original lines. Selected background statements can accompany incident evidence without creating a fact. A single sentence can still contain a qualification the parser misses.
 
-Indirect wording about a contest or a purpose to cause damage can raise a question under the corresponding policy clause. The parser distinguishes some past events, spectators and actions by other motorists. These cues alone cannot establish an exclusion. For a waiver that requires insurance, a recognized certificate exchange or pending confirmation leaves validity for review, even alongside a generic positive answer.
+Indirect wording about a contest or a purpose to cause damage can raise a question under the corresponding policy clause. The parser distinguishes some past events, spectators and actions by other motorists. These cues alone cannot establish an exclusion.
+
+For example, trying to beat a lap time can prompt a competition question, while driving home from a photography contest does not. The object of an action also matters. Wanting to break a side mirror can raise an intent question. Wanting to break a journey for lunch does not. The parser recognizes a limited set of parts and sentence structures. For a waiver that requires insurance, a recognized certificate exchange or pending confirmation leaves validity for review, even alongside a generic positive answer.
 
 The parser handles one incident per claim. It keeps the original passages when an account mentions a delivery fee and a trip to a buyer in separate statements. These indirect clues can raise a commercial-use question. A reported insurer-issued delivery endorsement with a date strictly before the incident can resolve that question. An issuance date on the same day leaves the order uncertain. The service assumes a matching prior endorsement continued in force unless it recognizes contrary evidence. It does not check insurer records or extend a delivery endorsement to paid rides.
 
