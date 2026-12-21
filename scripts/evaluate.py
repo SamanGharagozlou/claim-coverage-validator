@@ -106,6 +106,8 @@ def run_one(url, case, attempt):
         "exclusions": [f"{e['article']}:{e['status']}" for e in body.get("applicable_exclusions", [])],
         "model_runs": body.get("trace", {}).get("model_runs") if status == 200 else None,
         "payout_check": body.get("trace", {}).get("payout_check") if status == 200 else None,
+        "model": body.get("trace", {}).get("model") if status == 200 else None,
+        "prompt": body.get("trace", {}).get("prompt_version") if status == 200 else None,
         "first_note": (body.get("notes") or [""])[0][:200] if status == 200 else body.get("code"),
         "seconds": round(time.monotonic() - start, 1),
     }
@@ -151,7 +153,10 @@ def report(cases, results, runs):
     def rate(part, whole):
         return f"{len(part)}/{len(whole)} ({100 * len(part) / len(whole):.0f}%)" if whole else "n/a"
 
+    models = sorted({r["model"] for r in results if r.get("model")})
+    prompts = sorted({r["prompt"] for r in results if r.get("prompt")})
     summary = [
+        f"- Model: {', '.join(models) or 'unknown'}   Prompt: {', '.join(prompts) or 'unknown'}",
         f"- Runs: {total} ({len(cases)} cases x {runs})",
         f"- Correct runs: {passed}/{total} ({100 * passed / total:.0f}%)",
         f"- **False approvals** (paid when it should not): {rate(false_approvals, should_not_pay)}",

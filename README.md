@@ -191,6 +191,24 @@ These two cases also show why every case runs several times: a single run would 
 
 **Limits of these numbers.** 29 cases is small. All are variants around one motor policy, and they were written by me with an AI assistant, not by independent adjusters. The held-out cases were written after the prompt was frozen, but not by an independent person. These results show the design behaves as intended on known risks; they do **not** estimate real-world accuracy. That needs a few hundred real claims labelled by adjusters, with error rates reported per claim type.
 
+### Model comparison (same prompt, code and cases; no per-model tuning)
+
+| | `claude-sonnet-5-5` (default) | `claude-haiku-5-5` | `claude-opus-5-5` |
+|---|---|---|---|
+| Cases | all 29 × 3 | all 29 × 3 | 6 hardest × 3 |
+| False approvals | 0 / 54 | **0 / 54** | 0 / 15 |
+| Correct runs | 83 / 87 | 83 / 87 | 15 / 18 |
+| Same answer every run | 27 / 29 | 26 / 29 | 6 / 6 |
+| Timed race with trophy (should be `NOT_COVERED`) | 1 / 3 | 2 / 3 | **3 / 3** |
+| BAC exactly 0.5 (should be `COVERED`) | 1 / 3 | 1 / 3 | 0 / 3 |
+| Median latency | 14 s | 17 s | 19 s |
+
+What this suggests, on a small sample:
+
+- **The smaller model was as safe here.** Zero false approvals and the same accuracy. Much of the safety comes from the code checks, not from the model size, so a cheaper model is a realistic option. It was not faster in this run; I did not measure cost per claim.
+- **The larger model fixed the judgment case but not the contract case.** Opus denied the timed race every time, but sent BAC 0.5 to review every time. That confirms the BAC 0.5 issue is in the contract between model and code (the missing "type of doubt" field), not in model strength.
+- **A cascade is worth testing for production:** a cheaper model first, a stronger model only for `UNCERTAIN` results, and a human only if it stays uncertain. Three runs per case is not enough to prove this; it is a hypothesis for a larger evaluation.
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -213,7 +231,7 @@ These two cases also show why every case runs several times: a single run would 
 
 - **Policies:** extract clauses once per policy version at upload, verify and cache them, instead of sending the full policy with every claim. For long policies, retrieve the relevant clauses by article.
 - **Storage and audit:** a database instead of memory. Store every verdict with its prompt version, model, quotes and the model's raw findings, so any decision can be explained and replayed.
-- **Scale:** an asynchronous queue for validations, rate limiting and retries with backoff towards the model provider, and per-claim cost tracking. A cheaper model for simple claims and a stronger one for disputed ones, chosen by measured accuracy.
+- **Scale:** an asynchronous queue for validations, rate limiting and retries with backoff towards the model provider, and per-claim cost tracking. A model cascade (cheaper model first, stronger model for `UNCERTAIN`, then a human), chosen by measured accuracy, cost and false approval rate (see [Model comparison](#model-comparison-same-prompt-code-and-cases-no-per-model-tuning)).
 - **Human review loop:** an adjuster queue for `UNCERTAIN` and `requires_review`. Adjuster decisions become labelled data for the evaluation set.
 - **Monitoring:** `UNCERTAIN` rate, false approvals found in audits, quote-verification failures, latency and cost, per prompt version. Alert on drift after a model or prompt change.
 - **Releases:** a new prompt or model ships only after it passes the regression set with no increase in false approvals.
