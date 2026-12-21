@@ -195,25 +195,41 @@ final class ClaimParser {
                     recognized = true;
                 }
             }
+            // Run every extractor, even after a match. Recognition belongs to a statement,
+            // while citations and disclosure checks belong to the original physical lines.
+            boolean screeningResult = recognized;
+            boolean incomplete = false;
+            boolean pendingInsurance = false;
             for (String statement : FIELD.matcher(text).replaceFirst("").split("(?<=[.!?;]) +")) {
-                recognized |= delivery.observe(statement, p);
-                recognized |= identification.observe(statement, facts);
+                boolean understood = screeningResult;
+                screeningResult = false;
+                understood |= delivery.observe(statement, p);
+                understood |= identification.observe(statement, facts);
                 // Keep validity qualifiers together even when the speaker changes mid-sentence.
                 var insurance = OTHER_INSURANCE.matcher(statement);
                 if (insurance.find()) {
                     facts.add(THIRD_PARTY);
                     insuranceAtIncident(statement.substring(insurance.start()));
-                    recognized = true;
+                    understood = true;
                 }
                 for (String clause : statement.split("(?:, | (?:and|but|while|when|whereas) )"
                         + "(?=(?:i |my bac|(?:the )?(?:policyholder|driver|" + OTHER + "|passenger|another driver) ))")) {
                     String direct = ExclusionSignal.directAccount(clause, p, signals);
-                    recognized |= !direct.equals(clause);
-                    if (!direct.isBlank()) recognized |= sentence(direct, summary, lines, p);
+                    understood |= !direct.equals(clause);
+                    if (!direct.isBlank()) understood |= sentence(direct, summary, lines, p);
                 }
+                if (NarrativeContext.pendingInsurance(statement)) {
+                    facts.add(INSURANCE_PENDING);
+                    pendingInsurance = true;
+                    understood = true;
+                }
+                if (!understood && !NarrativeContext.incidental(statement, facts)) incomplete = true;
+                recognized |= understood;
             }
             if (recognized) {
-                String field = "incident facts";
+                if (incomplete) lines.issues.add("unsupported CLAIM line " + (p.start() + 1));
+                // Keep contact and certificate details local, including any text sharing their line.
+                String field = pendingInsurance ? "third-party insurance" : "incident facts";
                 if (readings.size() == before + 1) {
                     field = switch (readings.getLast().subject()) {
                         case THIRD_PARTY -> "third-party BAC";
@@ -279,7 +295,7 @@ final class ClaimParser {
         boolean otherActor = s.matches("^(?:(?:at|during) (?:the )?(?:impact|collision|accident),? )?"
                 + "(?:the )?(?:" + OTHER + "|passenger|another driver)\\b.*");
         int priorSignals = signals.size();
-        if (otherActor) {
+        if (otherActor || ConductEvidence.otherMotoristActed(s)) {
             recognized = true;
         } else {
             boolean deliberate = INTENTIONAL_DAMAGE.matcher(s).find()
@@ -287,8 +303,9 @@ final class ClaimParser {
                             + "(?:car|van|truck|vehicle|motorcycle|bus) on purpose[.;]?");
             var ride = FORMER_USE.matcher(s).find() && USE_SUBJECT.matcher(s).find()
                     ? ExclusionSignal.Ride.HISTORICAL : ExclusionSignal.ride(s);
-            boolean eventRecognized = event(s);
+            boolean eventRecognized = ConductEvidence.backgroundEvent(s) || event(s);
             signals.addAll(ExclusionSignal.unresolved(s, source, deliberate, eventRecognized, ride));
+            recognized |= ConductEvidence.collisionAccount(s);
             recognized |= eventRecognized || ride != ExclusionSignal.Ride.NONE || signals.size() > priorSignals;
             recognized |= use(s, deliberate, ride);
         }
@@ -313,7 +330,7 @@ final class ClaimParser {
 
     private boolean fault(String s) {
         boolean matched = false;
-        if (s.matches(".*\\b(?:no (?:other vehicle|third[- ]party) (?:was )?involved|single[- ]vehicle (?:collision|accident))\\b.*")
+        if (s.matches(".*\\b(?:no (?:other vehicles?|third[- ]party) (?:(?:was|were) )?involved|single[- ]vehicle (?:collision|accident))\\b.*")
                 || s.matches("no other (?:person or vehicle|vehicle or person) was involved[.;]?")) {
             facts.add(NO_THIRD_PARTY);
             if (s.contains("other vehicle") || s.matches(".*single[- ]vehicle.*")) facts.add(SINGLE_VEHICLE);

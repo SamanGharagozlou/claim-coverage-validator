@@ -78,9 +78,9 @@ record ExclusionSignal(Rule rule, Passage source, String question) {
         String subject = text.substring(report.end());
         if (OTHER_SUBJECT.matcher(subject).find()) return text.substring(0, report.start());
         int before = signals.size();
-        if (INTENT.matcher(subject).find()) signals.add(new ExclusionSignal(Rule.INTENT, source,
+        if (INTENT.matcher(subject).find() || ConductEvidence.purposeToDamage(subject)) signals.add(new ExclusionSignal(Rule.INTENT, source,
                 "verify the allegation of deliberate damage"));
-        if (RACE.matcher(subject).find()) signals.add(new ExclusionSignal(Rule.COMPETITION, source,
+        if (RACE.matcher(subject).find() || ConductEvidence.competition(subject)) signals.add(new ExclusionSignal(Rule.COMPETITION, source,
                 "verify the reported participation"));
         if (DRUG.matcher(subject).find()) signals.add(new ExclusionSignal(Rule.DRUGS, source,
                 "verify the reported driver impairment"));
@@ -95,11 +95,13 @@ record ExclusionSignal(Rule rule, Passage source, String question) {
     static List<ExclusionSignal> unresolved(String text, Passage source, boolean deliberate,
                                             boolean eventRecognized, Ride ride) {
         var result = new ArrayList<ExclusionSignal>();
-        if (!deliberate && INTENT.matcher(text).find() && !text.matches(".*\\b(?:not|never|wasn't|didn't) "
+        if (!deliberate && (INTENT.matcher(text).find() || ConductEvidence.purposeToDamage(text))
+                && !text.matches(".*\\b(?:not|never|wasn't|didn't) "
                 + "(?:\\w+ ){0,5}(?:intentional(?:ly)?|deliberate(?:ly)?|on purpose)\\b.*")) {
             result.add(new ExclusionSignal(Rule.INTENT, source, "verify whether the damage was deliberate"));
         }
-        if (!eventRecognized && text.matches(".*\\b(?:competitor|time trial|motor race|rally)\\b.*")
+        if (!eventRecognized && (ConductEvidence.competition(text)
+                || text.matches(".*\\b(?:competitor|time trial|motor race|rally)\\b.*"))
                 && !text.matches(".*\\b(?:near|watched|watching|spectator|not|never|wasn't|didn't)\\b.*")) {
             result.add(new ExclusionSignal(Rule.COMPETITION, source, "verify the driver's participation"));
         }
