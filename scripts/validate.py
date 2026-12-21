@@ -11,6 +11,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
+from decimal import Decimal
 
 
 def post(url, path, payload):
@@ -19,9 +20,9 @@ def post(url, path, payload):
         headers={"Content-Type": "application/json"}, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=300) as response:
-            return response.status, json.loads(response.read())
+            return response.status, json.loads(response.read(), parse_float=Decimal)
     except urllib.error.HTTPError as error:
-        return error.code, json.loads(error.read() or b"{}")
+        return error.code, json.loads(error.read() or b"{}", parse_float=Decimal)
 
 
 def validate(url, policy_text, claim_text):
@@ -66,7 +67,7 @@ def main():
     args = parser.parse_args()
     with open(args.policy, encoding="utf-8") as p, open(args.claim, encoding="utf-8") as c:
         status, verdict = validate(args.url, p.read(), c.read())
-    print(json.dumps(verdict, indent=2, ensure_ascii=False) if args.json else summary(status, verdict))
+    print(json.dumps(verdict, indent=2, ensure_ascii=False, default=str) if args.json else summary(status, verdict))
     return 0 if status == 200 else 1
 
 

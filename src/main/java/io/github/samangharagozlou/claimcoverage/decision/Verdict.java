@@ -35,10 +35,20 @@ public record Verdict(
     /** A policy clause and why it is listed. status is APPLIES or UNCLEAR for exclusions. */
     public record Clause(String article, String status, String reason) {}
 
-    public record Money(BigDecimal amount, String currency) {}
+    /** Money always has at least two decimals: 0.00, 250.00. */
+    public record Money(BigDecimal amount, String currency) {
+        public Money {
+            amount = amount.setScale(Math.max(2, amount.scale()));
+        }
+    }
 
     /** An exact quote that was verified to exist in the named document. */
-    public record Evidence(Source source, String documentId, String article, String quote) {}
+    public record Evidence(Source source, String documentId, String article, String quote) {
+        public Evidence {
+            // Show quotes the way a reader expects: wrapped lines joined with single spaces.
+            quote = quote.replaceAll("\\s+", " ").strip();
+        }
+    }
 
     /** What produced this verdict, for audit and debugging. Contains no document text. */
     public record Trace(String model, String promptVersion, int modelRuns, boolean runsAgreed) {}
