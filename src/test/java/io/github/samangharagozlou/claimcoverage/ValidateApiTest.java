@@ -204,6 +204,14 @@ class ValidateApiTest {
     }
 
     @Test
+    void webPageIsServedAtTheRoot() throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/")).GET().build();
+        var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode());
+        assertTrue(response.body().contains("Claim Coverage Validator"));
+    }
+
+    @Test
     void storeAndValidateReturnIds() throws Exception {
         String policyId = store("policies", POLICY);
         String claimId = store("claims", CLAIM);

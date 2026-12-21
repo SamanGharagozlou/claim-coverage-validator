@@ -9,3 +9,4 @@
 !src/main/java/io/github/samangharagozlou/claimcoverage/decision/*.java
 !src/main/resources/application.properties
 !src/main/resources/prompts/*.txt
+!src/main/resources/static/index.html

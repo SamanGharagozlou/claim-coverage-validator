@@ -21,7 +21,9 @@ export ANTHROPIC_API_KEY=...        # never commit this
 ./mvnw spring-boot:run              # service on http://127.0.0.1:8080
 ```
 
-In a second terminal, send a policy and a claim:
+Open **http://127.0.0.1:8080/** for a simple web page: paste a policy and a claim, click **Validate**, and see the decision with the evidence quotes highlighted in both documents.
+
+Or, in a second terminal, send a policy and a claim from files:
 
 ```sh
 python3 scripts/validate.py path/to/policy.txt path/to/claim.txt          # readable summary
@@ -232,6 +234,7 @@ src/main/java/.../claimcoverage/
     CoverageDecider.java         deterministic decision rules
     ValidationService.java       model call, retry, payout check
 src/main/resources/prompts/      versioned prompts (assess-v1, assess-v2, challenge-v1)
+src/main/resources/static/       one-page web UI (plain HTML and JavaScript, calls the same REST API)
 scripts/validate.py              send one policy and claim, print the verdict
 scripts/evaluate.py              live evaluation with repeated runs
 ```

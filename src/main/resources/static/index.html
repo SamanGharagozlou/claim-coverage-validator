@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claim Coverage Validator</title>
+<style>
+  :root {
+    --ink: #1d2433; --muted: #5d6779; --line: #dfe3ea; --bg: #f6f7f9; --card: #fff;
+    --green: #17794a; --green-bg: #e3f4ea; --red: #b42318; --red-bg: #fde8e6;
+    --amber: #9a5b00; --amber-bg: #fff2d6; --blue: #1f5fbf; --blue-bg: #e4eefc;
+    --mark: #fff0a8; --mark-ex: #ffd9d4;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  header { padding: 22px 32px 14px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 21px; }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  main { max-width: 1240px; margin: 0 auto; padding: 22px 32px 40px; }
+  .docs { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  label { display: block; font-weight: 600; margin-bottom: 6px; }
+  textarea, .view { width: 100%; height: 330px; padding: 12px; border: 1px solid var(--line); border-radius: 8px;
+    font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--card); color: var(--ink); }
+  textarea { resize: vertical; }
+  .view { overflow: auto; white-space: pre-wrap; position: relative; }
+  .bar { display: flex; align-items: center; gap: 14px; margin: 16px 0 22px; }
+  button { font: inherit; font-weight: 600; padding: 9px 20px; border-radius: 8px; border: 1px solid var(--ink); cursor: pointer; }
+  button.primary { background: var(--ink); color: #fff; }
+  button.secondary { background: var(--card); color: var(--ink); border-color: var(--line); }
+  button:disabled { opacity: .5; cursor: wait; }
+  #status { color: var(--muted); }
+  #status.error { color: var(--red); font-weight: 600; }
+  .result { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px 24px; }
+  .head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .decision { font-size: 22px; font-weight: 700; padding: 4px 14px; border-radius: 8px; letter-spacing: .3px; }
+  .COVERED { color: var(--green); background: var(--green-bg); }
+  .NOT_COVERED { color: var(--red); background: var(--red-bg); }
+  .UNCERTAIN { color: var(--amber); background: var(--amber-bg); }
+  .PARTIAL { color: var(--blue); background: var(--blue-bg); }
+  .pill { font-size: 13px; padding: 2px 10px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); }
+  .pill.review { color: var(--amber); border-color: #f0d49a; background: var(--amber-bg); font-weight: 600; }
+  .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 18px 0 6px; }
+  .fact { background: var(--bg); border-radius: 8px; padding: 10px 14px; }
+  .fact b { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-weight: 600; }
+  h3 { font-size: 14px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin: 20px 0 8px; }
+  ul { margin: 0; padding-left: 20px; }
+  li { margin: 4px 0; }
+  .src { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .clause { padding: 8px 12px; border-left: 3px solid var(--line); margin: 6px 0; background: var(--bg); border-radius: 0 6px 6px 0; }
+  .clause.APPLIES { border-color: var(--red); }
+  .clause.UNCLEAR { border-color: #e0a100; }
+  mark { background: var(--mark); padding: 0 1px; border-radius: 2px; }
+  mark.ex { background: var(--mark-ex); }
+  .trace { margin-top: 18px; font-size: 12.5px; color: var(--muted); }
+  pre.json { background: #1d2433; color: #e8ecf3; padding: 14px; border-radius: 8px; overflow: auto; font-size: 12px; }
+  .hidden { display: none; }
+  @media (max-width: 860px) { .docs, .facts { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Claim Coverage Validator</h1>
+  <p>The model reads. Code checks and decides. Humans handle doubt.</p>
+</header>
+<main>
+  <section class="docs">
+    <div>
+      <label for="policy">Policy</label>
+      <textarea id="policy" spellcheck="false" placeholder="Paste the policy text"></textarea>
+      <div id="policyView" class="view hidden" aria-label="Policy with evidence highlighted"></div>
+    </div>
+    <div>
+      <label for="claim">Claim</label>
+      <textarea id="claim" spellcheck="false" placeholder="Paste the claim report"></textarea>
+      <div id="claimView" class="view hidden" aria-label="Claim with evidence highlighted"></div>
+    </div>
+  </section>
+
+  <div class="bar">
+    <button id="validate" class="primary">Validate</button>
+    <button id="edit" class="secondary hidden">Edit documents</button>
+    <span id="status" role="status"></span>
+  </div>
+
+  <section id="result" class="result hidden" aria-live="polite"></section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+
+/** Highlights each quote in the text. Whitespace may differ (wrapped lines), everything else must match. */
+function highlight(text, quotes) {
+  let html = escapeHtml(text);
+  const sorted = [...quotes].filter((q) => q.quote.trim()).sort((a, b) => b.quote.length - a.quote.length);
+  for (const q of sorted) {
+    const words = escapeHtml(q.quote.trim()).split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const pattern = new RegExp("(?![^<]*>)" + words.join("\\s+"), "g");
+    html = html.replace(pattern, (m) => `<mark class="${q.excluding ? "ex" : ""}">${m}</mark>`);
+  }
+  return html;
+}
+
+async function post(path, body) {
+  const response = await fetch(path, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
+  });
+  let data = {};
+  try { data = await response.json(); } catch (e) { /* empty body */ }
+  return {status: response.status, data};
+}
+
+function money(d) {
+  return d ? `${d.currency} ${Number(d.amount).toFixed(2)}` : "none";
+}
+
+function render(v, policyText, claimText) {
+  const excludingArticles = new Set(v.applicable_exclusions.map((e) => e.article));
+  const policyQuotes = [], claimQuotes = [];
+  for (const e of v.evidence) {
+    const item = {quote: e.quote, excluding: e.article != null && excludingArticles.has(e.article)};
+    (e.source === "POLICY" ? policyQuotes : claimQuotes).push(item);
+  }
+  $("policyView").innerHTML = highlight(policyText, policyQuotes);
+  $("claimView").innerHTML = highlight(claimText, claimQuotes);
+
+  // Notes that only repeat an exclusion's reason are shown once, under Exclusions.
+  const reasons = v.applicable_exclusions.map((e) => e.reason);
+  const notes = v.notes.filter((n) => !reasons.some((r) => r && n.endsWith(r)));
+
+  const clauses = (list, empty) => list.length
+    ? list.map((c) => `<div class="clause ${escapeHtml(c.status)}"><b>Article ${escapeHtml(c.article)}</b>
+        <span class="pill">${escapeHtml(c.status)}</span><div>${escapeHtml(c.reason)}</div></div>`).join("")
+    : `<div class="clause">${empty}</div>`;
+
+  $("result").innerHTML = `
+    <div class="head">
+      <span class="decision ${escapeHtml(v.decision)}">${escapeHtml(v.decision.replace("_", " "))}</span>
+      <span class="pill">Confidence: ${escapeHtml(v.confidence)}</span>
+      ${v.requires_review ? '<span class="pill review">Needs human review</span>' : '<span class="pill">No review needed</span>'}
+    </div>
+    <div class="facts">
+      <div class="fact"><b>Coverage</b>${v.applicable_coverage.map((c) => "Article " + escapeHtml(c.article)).join(", ") || "none"}</div>
+      <div class="fact"><b>Exclusions</b>${v.applicable_exclusions.map((c) => "Article " + escapeHtml(c.article) + " (" + escapeHtml(c.status) + ")").join(", ") || "none"}</div>
+      <div class="fact"><b>Deductible</b>${escapeHtml(money(v.deductible))}</div>
+    </div>
+    <h3>Notes</h3>
+    <ul>${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("") || "<li>No further notes.</li>"}</ul>
+    <h3>Exclusions</h3>
+    ${clauses(v.applicable_exclusions, "No exclusion applies.")}
+    <h3>Evidence (verified quotes, highlighted in the documents above)</h3>
+    <ul>${v.evidence.map((e) => `<li><span class="src">${escapeHtml(e.source)}${e.article ? " · Article " + escapeHtml(e.article) : ""}</span>
+      “${escapeHtml(e.quote)}”</li>`).join("")}</ul>
+    <div class="trace">Model ${escapeHtml(v.trace.model)} · prompt ${escapeHtml(v.trace.prompt_version)} ·
+      ${escapeHtml(v.trace.model_runs)} model call(s) · payout check: ${escapeHtml(v.trace.payout_check)}
+      · <a href="#" id="toggleJson">show JSON</a></div>
+    <pre class="json hidden" id="json">${escapeHtml(JSON.stringify(v, null, 2))}</pre>`;
+  $("toggleJson").addEventListener("click", (event) => {
+    event.preventDefault();
+    $("json").classList.toggle("hidden");
+  });
+}
+
+function showDocuments(viewMode) {
+  for (const name of ["policy", "claim"]) {
+    $(name).classList.toggle("hidden", viewMode);
+    $(name + "View").classList.toggle("hidden", !viewMode);
+  }
+  $("edit").classList.toggle("hidden", !viewMode);
+}
+
+async function validate() {
+  const policyText = $("policy").value, claimText = $("claim").value;
+  const status = $("status");
+  status.className = "";
+  if (!policyText.trim() || !claimText.trim()) {
+    status.className = "error";
+    status.textContent = "Paste both a policy and a claim.";
+    return;
+  }
+  $("validate").disabled = true;
+  $("result").classList.add("hidden");
+  status.textContent = "The model is reading both documents (usually 10 to 25 seconds)…";
+  const started = performance.now();
+  try {
+    const policy = await post("/policies", {text: policyText});
+    if (policy.status !== 201) throw policy;
+    const claim = await post("/claims", {text: claimText});
+    if (claim.status !== 201) throw claim;
+    const result = await post("/validate", {policy_id: policy.data.policy_id, claim_id: claim.data.claim_id});
+    if (result.status !== 200) throw result;
+    render(result.data, policyText, claimText);
+    showDocuments(true);
+    for (const view of [$("policyView"), $("claimView")]) {
+      const first = view.querySelector("mark");
+      view.scrollTop = first ? Math.max(0, first.offsetTop - view.clientHeight / 3) : 0;
+    }
+    $("result").classList.remove("hidden");
+    status.textContent = `Done in ${((performance.now() - started) / 1000).toFixed(1)} s.`;
+  } catch (failure) {
+    status.className = "error";
+    status.textContent = failure && failure.status
+      ? `HTTP ${failure.status}: ${failure.data.error || failure.data.code || "request failed"}`
+      : "Cannot reach the service.";
+  } finally {
+    $("validate").disabled = false;
+  }
+}
+
+$("validate").addEventListener("click", validate);
+$("edit").addEventListener("click", () => {
+  showDocuments(false);
+  $("result").classList.add("hidden");
+  $("status").textContent = "";
+});
+</script>
+</body>
+</html>
