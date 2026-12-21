@@ -45,8 +45,9 @@ NUMBERS
   the claim with its quote. Leave "observed" empty if the claim gives no number. Do not compare
   the numbers yourself in this field; software does the comparison.
 - "subject": whose measurement it is. Use UNKNOWN if the claim does not say.
-- "same_unit": YES if the claim's unit matches the policy's unit or neither states a unit,
-  NO if they differ, UNKNOWN if you cannot tell.
+- "same_unit": YES if the units match, if neither document states a unit, or if only one states
+  a unit and the numbers are clearly on the same scale. NO if they clearly differ (for example
+  percent versus promille). UNKNOWN if you cannot tell.
 - Write numbers as plain decimals with a dot: 0.9, 250.00. Write dates as YYYY-MM-DD.
 
 DEDUCTIBLE WAIVER
