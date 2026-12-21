@@ -53,3 +53,7 @@ private/
 inputs/
 uploads/
 .DS_Store
+
+# Confidential assignment samples and local evaluation cases (never commit)
+samples/
+evaluation/private/
