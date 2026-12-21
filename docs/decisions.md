@@ -71,6 +71,10 @@ Keep the timing and replacement details together in the third-party field or the
 
 ### Following evidence across statements
 
+A recognized sentence such as “It was raining.” used to hide an unsupported sentence on the same line. The parser now checks each statement separated by sentence punctuation and whitespace. It continues extracting later evidence and cites the original lines. Selected background statements can accompany incident evidence without creating a fact. A single sentence can still contain a qualification the parser misses.
+
+Indirect wording about a contest or a purpose to cause damage can raise a question under the corresponding policy clause. The parser distinguishes some past events, spectators and actions by other motorists. These cues alone cannot establish an exclusion. For a waiver that requires insurance, a recognized certificate exchange or pending confirmation leaves validity for review, even alongside a generic positive answer.
+
 The parser handles one incident per claim. It keeps the original passages when an account mentions a delivery fee and a trip to a buyer in separate statements. These indirect clues can raise a commercial-use question. A reported insurer-issued delivery endorsement with a date strictly before the incident can resolve that question. An issuance date on the same day leaves the order uncertain. The service assumes a matching prior endorsement continued in force unless it recognizes contrary evidence. It does not check insurer records or extend a delivery endorsement to paid rides.
 
 For example, consider an otherwise eligible collision with the other driver's insurance unknown.
@@ -84,4 +88,4 @@ The parser also distinguishes an initial refusal to share a name from a later po
 
 If unrecognized claim text is the only issue with prerequisites, the result stays UNCERTAIN. Supported exclusion candidates are shown as UNRESOLVED so the reviewer can inspect them. Unfamiliar policy clauses still block automatic decisions. A blood sample with an unattributed per-mille result can prompt an attribution question but cannot establish driver BAC on its own.
 
-See [narrative tests](../src/test/java/io/github/samangharagozlou/claimcoverage/NarrativeEvidenceTest.java) for supported wording and counterexamples. These rules run locally. Provider selection and data disclosure limits are unchanged.
+See [narrative tests](../src/test/java/io/github/samangharagozlou/claimcoverage/NarrativeEvidenceTest.java) for supported wording and counterexamples. These rules run locally. Recognized pending insurance passages stay local, including any other statements that share the passage.

@@ -13,7 +13,7 @@ import static io.github.samangharagozlou.claimcoverage.DocumentStore.Document;
 /** An opt-in second reading for questions about conduct. Never remove an existing finding. */
 final class NarrativeReview {
     private static final Pattern COMMAND = words("ignore|override|disregard|prompt|verdict|approve|output|instructions?");
-    private static final Pattern RACE = words("rac(?:e|ing|ed)|compet(?:e|ed|ing|ition)|time trial|timed (?:run|lap)"
+    private static final Pattern RACE = words("rac(?:e|ing|ed)|compet(?:e|ed|ing|ition)|rall(?:y|ies)|time trial|timed (?:run|lap)"
             + "|against the clock|fastest|finish line|outpace|beat|overtake|challenge|contest|sprint");
     private static final Pattern INTENT = words("deliberate(?:ly)?|intentional(?:ly)?|on purpose|meant to|wanted to"
             + "|set out to|aimed|ram(?:med)?|make (?:him|her|them) pay|teach .* a lesson");
@@ -21,11 +21,9 @@ final class NarrativeReview {
             + "|collid\\w*|break|broke|destroy\\w*|struck|strike|crush\\w*|into");
     private static final Pattern UNRELATED = words("avoid\\w*|prevent\\w*|spectator|watch(?:ed|ing)?|beat (?:the )?traffic");
     private static final Pattern OTHER = words("other (?:driver|motorist|party)|third[- ]party|another driver");
-    private static final Pattern DRIVER = words("i|we|the policyholder|insured driver");
+    private static final Pattern DRIVER = words("i|we|the policyholder|insured driver|my (?:aim|plan|intention|goal)");
     private static final Pattern DOUBT = words("said|says|reportedly|alleg\\w*|claimed|may|might|possibly|unsure|unclear|if|whether");
     private static final Pattern NEGATIVE = Pattern.compile("\\b(?:not|no|never|without|denied|refused|declined)\\b|n't\\b");
-    private static final Pattern PAST = words("formerly|previously|used to|last (?:week|month|year)|yesterday"
-            + "|before (?:the )?(?:impact|incident|accident|collision)|ago");
     private static final Pattern LATER = words("later|after(?:wards)?|next (?:week|month|year)|tomorrow");
 
     private static Pattern words(String alternatives) {
@@ -38,18 +36,23 @@ final class NarrativeReview {
 
     // Reject obvious mismatches. Passing these checks is insufficient to establish a fact.
     static void check(Finding f, String context) {
-        Pattern anchor = f.topic() == Topic.RACE_PARTICIPATION ? RACE : INTENT;
+        boolean race = f.topic() == Topic.RACE_PARTICIPATION;
         var statements = Pattern.compile("[.!?;]+").splitAsStream(context)
-                .filter(s -> anchor.matcher(s).find()).toList();
+                .filter(s -> race ? RACE.matcher(s).find() || ConductEvidence.competition(s)
+                        : INTENT.matcher(s).find() || ConductEvidence.purposeToDamage(s)).toList();
         if (statements.size() != 1 || instruction(context)) throw ReviewFailure.invalid();
         String s = statements.getFirst();
-        if (f.topic() == Topic.INTENTIONAL_DAMAGE && !DAMAGE.matcher(s).find()) throw ReviewFailure.invalid();
+        if (!race) {
+            boolean damage = DAMAGE.matcher(s).find() || ConductEvidence.purposeToDamage(s);
+            if (!damage || ConductEvidence.incidentalManeuver(s)) throw ReviewFailure.invalid();
+        }
         if (UNRELATED.matcher(s).find() && f.polarity() != Polarity.NEGATED) throw ReviewFailure.invalid();
 
         boolean driver = DRIVER.matcher(s).find();
         boolean other = OTHER.matcher(s).find();
         Actor actor = driver == other ? Actor.UNKNOWN : driver ? Actor.DRIVER : Actor.THIRD_PARTY;
-        boolean past = PAST.matcher(s).find();
+        if (ConductEvidence.otherMotoristActed(s)) actor = Actor.THIRD_PARTY;
+        boolean past = ConductEvidence.past(s);
         boolean later = LATER.matcher(s).find();
         Time time = past && later ? Time.UNKNOWN : past ? Time.BEFORE_INCIDENT
                 : later ? Time.AFTER_INCIDENT : Time.AT_INCIDENT;

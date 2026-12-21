@@ -17,6 +17,8 @@ Use JDK 21 and Python 3.10 or later. Maven comes from the wrapper. The Java test
 
 Run the focused checks with `./mvnw -B -Dtest=MotorRulesTest,MotorApiTest,ClaimReviewTest test`. They compare the same paid activity with permission present, absent and unknown. They also check direct admissions against reported allegations, passengers against drivers, and unrelated payments against fares. The API tests verify original line numbers and quotes, including a wrapped allegation. The reviewer tests use scripted findings to check that relevant evidence reaches the validator and that unsupported findings cannot set a decision.
 
+Run `./mvnw -B -Dtest=StatementEvidenceTest,NarrativeReviewTest test` to check the effect of adding a weather sentence, moving a line break or changing who acted. The tests check exact source quotes, unresolved exclusions and the treatment of insurance details. They also challenge the reviewer with incorrect actors and timing. These are development regressions using local inputs and scripted findings.
+
 When evaluating new wording, count missed referrals, unnecessary referrals and unsupported denials separately. Check the coverage decision, the exclusion and its status, the review flag and the exact amount. A correct quote alone cannot tell you whether the service interpreted it correctly. Keep cases used during development separate from an independent evaluation.
 
 ## Evaluate paired claims
