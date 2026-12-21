@@ -8,7 +8,7 @@ A REST service that decides whether an insurance claim is covered by a policy, a
 
 A language model (Claude) reads the policy and the claim and reports, clause by clause, what applies, with exact quotes. Java code then verifies every quote, compares every number, and applies fixed decision rules. When something cannot be verified or is genuinely arguable, the answer is `UNCERTAIN` with a reason, so a human adjuster can decide.
 
-**Demo video (4 min):** _link to be added_
+**Demo video (5 min):** https://youtu.be/3JwdC5fUaQ0
 
 ---
 
