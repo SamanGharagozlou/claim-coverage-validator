@@ -1,13 +1,18 @@
 package io.github.samangharagozlou.claimcoverage.decision;
 
 import io.github.samangharagozlou.claimcoverage.llm.AnalyzerException;
+import io.github.samangharagozlou.claimcoverage.llm.Challenge;
 import io.github.samangharagozlou.claimcoverage.llm.ClaimAnalysis;
 import io.github.samangharagozlou.claimcoverage.llm.ClaimAnalyzer;
+import io.github.samangharagozlou.claimcoverage.llm.ClaimChallenger;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Supplier;
 
 import static io.github.samangharagozlou.claimcoverage.decision.Verdict.*;
 
@@ -16,63 +21,90 @@ import static io.github.samangharagozlou.claimcoverage.decision.Verdict.*;
  * <ul>
  *   <li>Model output that fails the schema is retried once, then the answer is UNCERTAIN.</li>
  *   <li>Outages and rejected requests are not hidden: they propagate (HTTP 503 / 502).</li>
- *   <li>A decision that would pay money (COVERED or PARTIAL) needs a second, independent model
- *       run that reaches the same decision and deductible. If the runs disagree: UNCERTAIN.</li>
+ *   <li>A decision that would pay money (COVERED or PARTIAL) is challenged first: a second call
+ *       with an adversarial prompt looks for the strongest reason an exclusion applies. A STRONG
+ *       argument with a verified claim quote turns the decision into UNCERTAIN.</li>
  * </ul>
+ * Why a different prompt and not the same one twice: the evaluation showed that a repeated
+ * run of the same prompt repeats the same mistake (correlated errors).
  * There is never a silent fallback to COVERED.
  */
 public final class ValidationService {
     private final ClaimAnalyzer analyzer;
+    private final ClaimChallenger challenger;
     private final CoverageDecider decider = new CoverageDecider();
     private final String model;
     private final String promptVersion;
-    private final boolean confirmPayouts;
+    private final boolean checkPayouts;
 
-    public ValidationService(ClaimAnalyzer analyzer, String model, String promptVersion, boolean confirmPayouts) {
+    public ValidationService(ClaimAnalyzer analyzer, ClaimChallenger challenger, String model,
+                             String promptVersion, boolean checkPayouts) {
         this.analyzer = Objects.requireNonNull(analyzer);
+        this.challenger = Objects.requireNonNull(challenger);
         this.model = model;
         this.promptVersion = promptVersion;
-        this.confirmPayouts = confirmPayouts;
+        this.checkPayouts = checkPayouts;
     }
 
     public Verdict validate(CoverageDecider.Documents docs) {
         var runs = new int[]{0};
-        ClaimAnalysis first = analyzeWithRetry(docs, runs);
-        if (first == null) {
+        ClaimAnalysis analysis = withRetry(() -> analyzer.analyze(docs.policyText(), docs.claimText()), runs);
+        if (analysis == null) {
             return CoverageDecider.uncertain(List.of(), List.of(), List.of(
                     "The model's answer could not be validated after two attempts. A human must assess this claim."),
-                    trace(runs[0], false));
+                    trace(runs[0], PayoutCheck.NOT_RUN));
         }
-        Verdict verdict = decider.decide(docs, first, trace(runs[0], true));
-        if (!confirmPayouts || !pays(verdict)) return verdict;
+        Verdict verdict = decider.decide(docs, analysis, trace(runs[0], PayoutCheck.NOT_RUN));
+        if (!checkPayouts || !pays(verdict)) return verdict;
 
-        ClaimAnalysis second = analyzeWithRetry(docs, runs);
-        Verdict check = second == null ? null : decider.decide(docs, second, trace(runs[0], true));
-        if (check != null && check.decision() == verdict.decision() && sameMoney(check.deductible(), verdict.deductible())) {
-            return withTrace(verdict, trace(runs[0], true));
+        Challenge challenge = withRetry(() -> challenger.challenge(docs.policyText(), docs.claimText()), runs);
+        if (challenge != null && !coversEveryExclusion(challenge, analysis)) challenge = null;
+        if (challenge == null) {
+            var notes = new ArrayList<String>(List.of("The check before payout returned invalid or incomplete output, "
+                    + "so the payout could not be confirmed. A human must decide."));
+            notes.addAll(verdict.notes());
+            return CoverageDecider.uncertain(verdict.applicableExclusions(), verdict.evidence(), notes,
+                    trace(runs[0], PayoutCheck.INVALID));
         }
+
+        var policy = new QuoteVerifier(docs.policyText());
+        var claim = new QuoteVerifier(docs.claimText());
+        var doubts = challenge.challenges().stream()
+                .filter(c -> c.strength() == Challenge.Strength.STRONG)
+                .filter(c -> claim.contains(c.claimQuote()) && policy.contains(c.policyQuote()))
+                .toList();
+        if (doubts.isEmpty()) return withTrace(verdict, trace(runs[0], PayoutCheck.PASSED));
+
+        var exclusions = new ArrayList<Clause>();
+        var evidence = new LinkedHashSet<Evidence>();
         var notes = new ArrayList<String>();
-        notes.add(check == null
-                ? "The confirming model run returned invalid output, so the payout could not be confirmed."
-                : "Two independent model runs disagreed (first: " + describe(verdict) + "; second: "
-                  + describe(check) + "). A human must decide.");
-        notes.addAll(verdict.notes());
-        if (check != null) check.notes().stream().filter(n -> !notes.contains(n)).forEach(notes::add);
-        var exclusions = new LinkedHashSet<>(verdict.applicableExclusions());
-        var evidence = new LinkedHashSet<>(verdict.evidence());
-        if (check != null) {
-            exclusions.addAll(check.applicableExclusions());
-            evidence.addAll(check.evidence());
+        for (var d : doubts) {
+            String article = CoverageDecider.articleId(d.article());
+            exclusions.add(new Clause(article, "UNCLEAR", d.argument()));
+            evidence.add(new Evidence(Source.POLICY, docs.policyId(), article, d.policyQuote()));
+            evidence.add(new Evidence(Source.CLAIM, docs.claimId(), article, d.claimQuote()));
+            notes.add("Before payout, a second review found a reasonable reading under which Article "
+                    + article + " applies: " + d.argument());
         }
-        return CoverageDecider.uncertain(List.copyOf(exclusions), List.copyOf(evidence), notes, trace(runs[0], false));
+        notes.add("The first review found the claim " + verdict.decision() + ". A human must decide which reading is right.");
+        evidence.addAll(verdict.evidence());
+        return CoverageDecider.uncertain(exclusions, List.copyOf(evidence), notes, trace(runs[0], PayoutCheck.RAISED_DOUBT));
+    }
+
+    /** The challenger must address every exclusion the analysis found; a skipped one is not a pass. */
+    private static boolean coversEveryExclusion(Challenge challenge, ClaimAnalysis analysis) {
+        Set<String> needed = new TreeSet<>();
+        analysis.exclusions().forEach(e -> needed.add(CoverageDecider.articleId(e.article())));
+        challenge.challenges().forEach(c -> needed.remove(CoverageDecider.articleId(c.article())));
+        return needed.isEmpty();
     }
 
     /** Returns null if the output is invalid twice. Other failures propagate. */
-    private ClaimAnalysis analyzeWithRetry(CoverageDecider.Documents docs, int[] runs) {
+    private static <T> T withRetry(Supplier<T> call, int[] runs) {
         for (int attempt = 0; attempt < 2; attempt++) {
             runs[0]++;
             try {
-                return analyzer.analyze(docs.policyText(), docs.claimText());
+                return call.get();
             } catch (AnalyzerException failure) {
                 if (failure.kind() != AnalyzerException.Kind.INVALID) throw failure;
             }
@@ -84,18 +116,8 @@ public final class ValidationService {
         return verdict.decision() == Decision.COVERED || verdict.decision() == Decision.PARTIAL;
     }
 
-    private static boolean sameMoney(Money a, Money b) {
-        if (a == null || b == null) return a == b;
-        return a.currency().equals(b.currency()) && a.amount().compareTo(b.amount()) == 0;
-    }
-
-    private static String describe(Verdict v) {
-        return v.decision() + (v.deductible() == null ? "" : ", deductible "
-                + v.deductible().currency() + " " + v.deductible().amount().toPlainString());
-    }
-
-    private Trace trace(int runs, boolean agreed) {
-        return new Trace(model, promptVersion, runs, agreed);
+    private Trace trace(int runs, PayoutCheck check) {
+        return new Trace(model, promptVersion, runs, check);
     }
 
     private static Verdict withTrace(Verdict v, Trace trace) {

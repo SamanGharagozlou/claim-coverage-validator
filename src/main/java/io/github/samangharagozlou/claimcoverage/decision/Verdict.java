@@ -50,6 +50,9 @@ public record Verdict(
         }
     }
 
+    /** Outcome of the adversarial check that runs before any payout. */
+    public enum PayoutCheck { NOT_RUN, PASSED, RAISED_DOUBT, INVALID }
+
     /** What produced this verdict, for audit and debugging. Contains no document text. */
-    public record Trace(String model, String promptVersion, int modelRuns, boolean runsAgreed) {}
+    public record Trace(String model, String promptVersion, int modelRuns, PayoutCheck payoutCheck) {}
 }

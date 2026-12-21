@@ -40,6 +40,14 @@ public final class AnalysisJson {
         }
     }
 
+    public static Challenge parseChallenge(String json) {
+        try {
+            return JSON.readValue(json, Challenge.class);
+        } catch (RuntimeException malformed) {
+            throw invalid();
+        }
+    }
+
     static AnalyzerException invalid() {
         return new AnalyzerException(INVALID, "Model output did not match the expected schema.");
     }

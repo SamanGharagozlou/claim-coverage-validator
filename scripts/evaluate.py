@@ -105,6 +105,7 @@ def run_one(url, case, attempt):
         "deductible": None if deductible is None else str(deductible["amount"]),
         "exclusions": [f"{e['article']}:{e['status']}" for e in body.get("applicable_exclusions", [])],
         "model_runs": body.get("trace", {}).get("model_runs") if status == 200 else None,
+        "payout_check": body.get("trace", {}).get("payout_check") if status == 200 else None,
         "first_note": (body.get("notes") or [""])[0][:200] if status == 200 else body.get("code"),
         "seconds": round(time.monotonic() - start, 1),
     }
@@ -145,6 +146,7 @@ def report(cases, results, runs):
     errors = [r for r in results if r["label"] == "ERROR" or (r["status"] not in (200, 422))]
     seconds = [r["seconds"] for r in results if r["status"] == 200]
     model_calls = sum(r["model_runs"] or 0 for r in results)
+    doubts = [r for r in results if r.get("payout_check") == "RAISED_DOUBT"]
 
     def rate(part, whole):
         return f"{len(part)}/{len(whole)} ({100 * len(part) / len(whole):.0f}%)" if whole else "n/a"
@@ -157,11 +159,23 @@ def report(cases, results, runs):
         f"- Needless UNCERTAIN (clear case sent to a human): {rate(needless_uncertain, clear)}",
         f"- Consistent cases (same answer every run): {consistent}/{len(cases)}",
         f"- Errors (unexpected HTTP status or network): {len(errors)}",
+        f"- Payouts stopped by the check before payout: {len(doubts)}",
         f"- Model calls: {model_calls} (average {model_calls / max(1, len(seconds)):.1f} per validation)",
         f"- Latency per validation: median {sorted(seconds)[len(seconds) // 2] if seconds else 0}s, "
         f"max {max(seconds) if seconds else 0}s",
     ]
     return "\n".join(lines), "\n".join(summary)
+
+
+def preflight(url, case):
+    """One call before the run, so a missing key or a stopped service fails once, clearly."""
+    try:
+        status, body = validate(url, case["policy_text"], case["claim_text"])
+    except OSError as error:
+        sys.exit(f"Service not reachable at {url} ({error}). Start it with ./mvnw spring-boot:run")
+    if status == 503 or status == 502:
+        sys.exit(f"Service answered HTTP {status}: {body.get('code')} {body.get('error')}\n"
+                 "Check that ANTHROPIC_API_KEY is set in the terminal that runs the service.")
 
 
 def main():
@@ -176,6 +190,7 @@ def main():
     args = parser.parse_args()
 
     cases = load_cases(args.cases, args.samples, args.only)
+    preflight(args.url, cases[0])
     jobs = [(case, attempt) for attempt in range(1, args.runs + 1) for case in cases]
     print(f"Running {len(cases)} cases x {args.runs} runs = {len(jobs)} validations, {args.workers} at a time...")
     results = []

@@ -106,7 +106,7 @@ class AnthropicClaimAnalyzerTest {
         assertEquals(KEY, lastKey);
         assertEquals(MODEL, body.path("model").asString());
         assertEquals("json_schema", body.path("output_config").path("format").path("type").asString());
-        assertEquals(AnthropicClaimAnalyzer.loadPrompt("assess-v1"), body.path("system").asString());
+        assertEquals(AnthropicClaimAnalyzer.loadPrompt(AnthropicClaimAnalyzer.PROMPT_VERSION), body.path("system").asString());
         // API version 2026-10-21 rejects these fields.
         assertFalse(body.has("temperature"));
         assertFalse(body.has("top_p"));
@@ -114,6 +114,34 @@ class AnthropicClaimAnalyzerTest {
         String user = body.path("messages").get(0).path("content").asString();
         assertTrue(user.contains(POLICY.strip()));
         assertTrue(user.contains(CLAIM.strip()));
+    }
+
+    @Test
+    void challengeUsesItsOwnPromptAndSchema() {
+        reply = envelope("""
+                {"challenges": [{"article": "4.3", "argument": "None.", "policy_quote": "Article 4.3 - Use of the car in organised speed contests",
+                  "claim_quote": "", "strength": "NONE"}]}""", "end_turn");
+        var challenge = analyzer().challenge(POLICY, CLAIM);
+        JsonNode body = JSON.readTree(lastBody);
+
+        assertEquals(Challenge.Strength.NONE, challenge.challenges().get(0).strength());
+        assertEquals(AnthropicClaimAnalyzer.loadPrompt(AnthropicClaimAnalyzer.CHALLENGE_VERSION), body.path("system").asString());
+        assertTrue(body.path("output_config").path("format").path("schema").path("properties").has("challenges"));
+        assertFalse(body.has("temperature"));
+    }
+
+    @Test
+    void malformedChallengeIsInvalid() {
+        reply = envelope("{\"challenges\": [{\"article\": \"4.3\", \"strength\": \"MAYBE\"}]}", "end_turn");
+        var failure = assertThrows(AnalyzerException.class, () -> analyzer().challenge(POLICY, CLAIM));
+        assertEquals(INVALID, failure.kind());
+    }
+
+    @Test
+    void missingKeyAlsoBlocksTheChallenge() {
+        var unconfigured = AnthropicClaimAnalyzer.fromEnvironment(name -> null);
+        assertEquals(UNAVAILABLE, assertThrows(AnalyzerException.class,
+                () -> unconfigured.challenge(POLICY, CLAIM)).kind());
     }
 
     @Test

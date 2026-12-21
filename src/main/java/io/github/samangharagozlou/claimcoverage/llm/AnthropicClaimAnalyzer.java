@@ -31,13 +31,15 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * Sends the policy and claim to the Anthropic Messages API with a JSON schema (structured
- * output) and returns the parsed {@link ClaimAnalysis}. One call per assessment.
+ * output). Two prompts: the analysis ({@link #analyze}) and the adversarial payout check
+ * ({@link #challenge}). Each call is one request.
  *
  * <p>No temperature, top_p or top_k are sent. Retries are the caller's job, so a failed
  * request is never replayed here.
  */
-public final class AnthropicClaimAnalyzer implements ClaimAnalyzer {
-    public static final String PROMPT_VERSION = "assess-v1";
+public final class AnthropicClaimAnalyzer implements ClaimModel {
+    public static final String PROMPT_VERSION = "assess-v2";
+    public static final String CHALLENGE_VERSION = "challenge-v1";
     public static final String DEFAULT_MODEL = "claude-sonnet-5-5";
     static final URI MESSAGES = URI.create("https://api.anthropic.com/v1/messages");
     static final String API_VERSION = "2026-10-21";
@@ -57,19 +59,17 @@ public final class AnthropicClaimAnalyzer implements ClaimAnalyzer {
     private final Duration timeout;
     private final String system;
     private final Map<String, Object> outputConfig;
+    private final String challengeSystem;
+    private final Map<String, Object> challengeConfig;
 
     /**
      * Reads ANTHROPIC_API_KEY (required), CLAIM_MODEL and CLAIM_TIMEOUT_SECONDS.
      * Returns an analyzer that always reports UNAVAILABLE when no key is set, so the
      * service still starts and explains what is missing.
      */
-    public static ClaimAnalyzer fromEnvironment(Function<String, String> env) {
+    public static ClaimModel fromEnvironment(Function<String, String> env) {
         String key = env.apply("ANTHROPIC_API_KEY");
-        if (key == null || key.isBlank()) {
-            return (policy, claim) -> {
-                throw new AnalyzerException(UNAVAILABLE, "Model not configured: set ANTHROPIC_API_KEY.");
-            };
-        }
+        if (key == null || key.isBlank()) return new Unconfigured();
         String model = env.apply("CLAIM_MODEL");
         String seconds = env.apply("CLAIM_TIMEOUT_SECONDS");
         return new AnthropicClaimAnalyzer(model == null || model.isBlank() ? DEFAULT_MODEL : model.strip(),
@@ -93,10 +93,39 @@ public final class AnthropicClaimAnalyzer implements ClaimAnalyzer {
         this.timeout = timeout;
         this.system = loadPrompt(PROMPT_VERSION);
         this.outputConfig = Map.of("format", Map.of("type", "json_schema", "schema", AnalysisSchema.schema()));
+        this.challengeSystem = loadPrompt(CHALLENGE_VERSION);
+        this.challengeConfig = Map.of("format", Map.of("type", "json_schema", "schema", AnalysisSchema.challengeSchema()));
+    }
+
+    /** Used when no API key is set: the service starts and explains what is missing. */
+    private static final class Unconfigured implements ClaimModel {
+        private static AnalyzerException missing() {
+            return new AnalyzerException(UNAVAILABLE, "Model not configured: set ANTHROPIC_API_KEY.");
+        }
+
+        @Override
+        public ClaimAnalysis analyze(String policyText, String claimText) {
+            throw missing();
+        }
+
+        @Override
+        public Challenge challenge(String policyText, String claimText) {
+            throw missing();
+        }
     }
 
     @Override
     public ClaimAnalysis analyze(String policyText, String claimText) {
+        return call(PROMPT_VERSION, system, outputConfig, policyText, claimText, AnalysisJson::parse);
+    }
+
+    @Override
+    public Challenge challenge(String policyText, String claimText) {
+        return call(CHALLENGE_VERSION, challengeSystem, challengeConfig, policyText, claimText, AnalysisJson::parseChallenge);
+    }
+
+    private <T> T call(String promptVersion, String systemPrompt, Map<String, Object> format,
+                       String policyText, String claimText, Function<String, T> parse) {
         long start = System.nanoTime();
         String outcome = "error";
         int input = -1, output = -1;
@@ -106,9 +135,9 @@ public final class AnthropicClaimAnalyzer implements ClaimAnalyzer {
                     "model", model,
                     "max_tokens", MAX_OUTPUT_TOKENS,
                     "stream", false,
-                    "system", system,
+                    "system", systemPrompt,
                     "messages", List.of(Map.of("role", "user", "content", userMessage(policyText, claimText))),
-                    "output_config", outputConfig));
+                    "output_config", format));
             if (body.length > MAX_REQUEST_BYTES) throw new AnalyzerException(OVERSIZED, "Documents exceed model request limit.");
             var response = send(body);
             int status = response.statusCode();
@@ -122,9 +151,9 @@ public final class AnthropicClaimAnalyzer implements ClaimAnalyzer {
             input = message.path("usage").path("input_tokens").asInt(-1);
             output = message.path("usage").path("output_tokens").asInt(-1);
             served = message.path("model").asString();
-            var analysis = decode(message);
+            T result = parse.apply(answerText(message));
             outcome = "decoded";
-            return analysis;
+            return result;
         } catch (AnalyzerException failure) {
             outcome = failure.kind().name();
             throw failure;
@@ -134,7 +163,7 @@ public final class AnthropicClaimAnalyzer implements ClaimAnalyzer {
         } finally {
             // Never log document text or model output: they contain personal data.
             LOG.info("model={} served={} prompt={} inputTokens={} outputTokens={} elapsedMs={} outcome={}",
-                    model, served, PROMPT_VERSION, input, output, (System.nanoTime() - start) / 1_000_000, outcome);
+                    model, served, promptVersion, input, output, (System.nanoTime() - start) / 1_000_000, outcome);
         }
     }
 
@@ -159,7 +188,8 @@ public final class AnthropicClaimAnalyzer implements ClaimAnalyzer {
                 """.formatted(id, policyText.strip(), claimText.strip());
     }
 
-    static ClaimAnalysis decode(JsonNode message) {
+    /** The answer text, after strict checks on the message envelope. */
+    static String answerText(JsonNode message) {
         JsonNode content = message.path("content");
         if (!ENVELOPE.containsAll(message.propertyNames())
                 || !"message".equals(message.path("type").asString())
@@ -175,7 +205,7 @@ public final class AnthropicClaimAnalyzer implements ClaimAnalyzer {
         JsonNode block = content.get(last);
         if (!"text".equals(block.path("type").asString()) || !block.path("text").isString()
                 || block.hasNonNull("citations")) throw invalid();
-        return AnalysisJson.parse(block.get("text").asString());
+        return block.get("text").asString();
     }
 
     private static AnalyzerException invalid() {

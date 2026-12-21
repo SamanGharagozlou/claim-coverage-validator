@@ -48,7 +48,7 @@ def summary(status, verdict):
         f"coverage:    {', '.join(c['article'] for c in verdict['applicable_coverage']) or 'none'}",
         f"exclusions:  {exclusions}",
         f"deductible:  {money}",
-        f"model runs:  {verdict['trace']['model_runs']} (agreed: {verdict['trace']['runs_agreed']})",
+        f"model calls: {verdict['trace']['model_runs']}   payout check: {verdict['trace']['payout_check']}",
         "notes:",
         *[f"  - {note}" for note in verdict["notes"]],
         "evidence:",

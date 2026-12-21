@@ -69,6 +69,17 @@ public final class AnalysisSchema {
                 "loss_items", array(loss));
     }
 
+    /** Schema for the adversarial payout check. "argument" comes before "strength". */
+    public static Map<String, Object> challengeSchema() {
+        var item = object(
+                "article", text("Exclusion article identifier exactly as written in the policy."),
+                "argument", text("The strongest reasonable reading under which the clause applies, or why there is none."),
+                "policy_quote", text("Exact policy text of the clause."),
+                "claim_quote", text("Exact claim text the argument rests on, or empty."),
+                "strength", choices(Challenge.Strength.values()));
+        return object("challenges", array(item));
+    }
+
     /** Builds a closed object: every listed field required, no other fields allowed. */
     static Map<String, Object> object(Object... namesAndSchemas) {
         var properties = new LinkedHashMap<String, Object>();

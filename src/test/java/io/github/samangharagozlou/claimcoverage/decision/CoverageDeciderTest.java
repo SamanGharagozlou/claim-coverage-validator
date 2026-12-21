@@ -16,7 +16,7 @@ import static io.github.samangharagozlou.claimcoverage.decision.Verdict.Decision
 import static org.junit.jupiter.api.Assertions.*;
 
 class CoverageDeciderTest {
-    private static final Verdict.Trace TRACE = new Verdict.Trace("test-model", "assess-v1", 1, true);
+    private static final Verdict.Trace TRACE = new Verdict.Trace("test-model", "assess-v2", 1, Verdict.PayoutCheck.NOT_RUN);
     private final CoverageDecider decider = new CoverageDecider();
 
     private Verdict decide(Analyses a) {

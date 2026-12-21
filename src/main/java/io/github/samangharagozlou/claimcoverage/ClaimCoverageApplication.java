@@ -7,6 +7,8 @@ import org.springframework.context.annotation.Bean;
 import io.github.samangharagozlou.claimcoverage.decision.ValidationService;
 import io.github.samangharagozlou.claimcoverage.llm.AnthropicClaimAnalyzer;
 import io.github.samangharagozlou.claimcoverage.llm.ClaimAnalyzer;
+import io.github.samangharagozlou.claimcoverage.llm.ClaimChallenger;
+import io.github.samangharagozlou.claimcoverage.llm.ClaimModel;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.PropertyNamingStrategies;
@@ -20,21 +22,21 @@ public class ClaimCoverageApplication {
         SpringApplication.run(ClaimCoverageApplication.class, args);
     }
 
-    /** The real model. Tests replace this bean with a fake. */
+    /** The real model (analysis and payout check). Tests replace this bean with a fake. */
     @Bean
-    ClaimAnalyzer claimAnalyzer() {
+    ClaimModel claimModel() {
         return AnthropicClaimAnalyzer.fromEnvironment(System::getenv);
     }
 
     /**
-     * CLAIM_CONFIRM_PAYOUTS=false turns off the second model run for COVERED and PARTIAL
+     * CLAIM_CHECK_PAYOUTS=false turns off the adversarial check before COVERED and PARTIAL
      * decisions (cheaper, less safe). It is on by default.
      */
     @Bean
-    ValidationService validationService(ClaimAnalyzer analyzer) {
+    ValidationService validationService(ClaimAnalyzer analyzer, ClaimChallenger challenger) {
         String model = System.getenv("CLAIM_MODEL");
-        boolean confirm = !"false".equalsIgnoreCase(String.valueOf(System.getenv("CLAIM_CONFIRM_PAYOUTS")).strip());
-        return new ValidationService(analyzer, model == null || model.isBlank() ? AnthropicClaimAnalyzer.DEFAULT_MODEL
+        boolean confirm = !"false".equalsIgnoreCase(String.valueOf(System.getenv("CLAIM_CHECK_PAYOUTS")).strip());
+        return new ValidationService(analyzer, challenger, model == null || model.isBlank() ? AnthropicClaimAnalyzer.DEFAULT_MODEL
                 : model.strip(), AnthropicClaimAnalyzer.PROMPT_VERSION, confirm);
     }
 

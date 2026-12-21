@@ -19,6 +19,17 @@ class AnalysisSchemaTest {
     }
 
     @Test
+    void challengeSchemaIsClosedAndArgumentComesFirst() {
+        var problems = new ArrayList<String>();
+        walk(AnalysisSchema.challengeSchema(), "$", problems);
+        assertEquals(List.of(), problems);
+        var item = (Map<?, ?>) ((Map<?, ?>) ((Map<?, ?>) ((Map<?, ?>) AnalysisSchema.challengeSchema()
+                .get("properties")).get("challenges")).get("items")).get("properties");
+        var fields = List.copyOf(item.keySet());
+        assertTrue(fields.indexOf("argument") < fields.indexOf("strength"));
+    }
+
+    @Test
     void topLevelFieldsMatchTheRecord() {
         var properties = (Map<?, ?>) AnalysisSchema.schema().get("properties");
         var expected = new ArrayList<String>();

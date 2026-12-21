@@ -36,12 +36,25 @@ class ValidateApiTest {
             "not deliberately by the insured.\", \"status\": \"DOES_NOT_APPLY\"",
             "not deliberately by the insured.\", \"status\": \"APPLIES\"");
 
+    private static final String NO_DOUBT = challenge("NONE", "");
+    private static final String STRONG_DOUBT = challenge("STRONG", "a reversing delivery van hit the left side");
+
+    private static String challenge(String strength43, String quote43) {
+        return """
+                {"challenges": [
+                  {"article": "4.1", "argument": "No sign of intent.", "policy_quote": "Article 4.1 - Damage caused deliberately by the insured", "claim_quote": "", "strength": "NONE"},
+                  {"article": "4.2", "argument": "No alcohol mentioned.", "policy_quote": "Article 4.2 - Driving with a blood alcohol level above 0.2", "claim_quote": "", "strength": "NONE"},
+                  {"article": "4.3", "argument": "Test argument.", "policy_quote": "Article 4.3 - Use of the car in organised speed contests", "claim_quote": "%s", "strength": "%s"}
+                ]}""".formatted(quote43, strength43);
+    }
+
     @LocalServerPort int port;
     @Autowired FakeClaimAnalyzer model;
 
     @BeforeEach
     void reset() {
         model.reset();
+        model.alwaysChallengeJson(NO_DOUBT);
         assertNotEquals(COVERED, UNCLEAR);
         assertNotEquals(COVERED, EXCLUDED);
     }
@@ -86,8 +99,10 @@ class ValidateApiTest {
         assertEquals("HIGH", v.get("confidence").asString());
         assertTrue(v.get("notes").isArray());
         assertFalse(v.get("requires_review").asBoolean());
-        assertEquals(2, v.get("trace").get("model_runs").asInt(), "a payout is confirmed by a second run");
-        assertEquals(2, model.calls().size());
+        assertEquals(2, v.get("trace").get("model_runs").asInt(), "a payout is checked by a second call");
+        assertEquals("PASSED", v.get("trace").get("payout_check").asString());
+        assertEquals(1, model.calls().size());
+        assertEquals(1, model.challengeCalls().size());
         assertTrue(model.calls().get(0).claimText().contains("delivery van"));
     }
 
@@ -112,7 +127,20 @@ class ValidateApiTest {
 
         assertEquals("NOT_COVERED", v.get("decision").asString());
         assertEquals("4.1", v.get("applicable_exclusions").get(0).get("article").asString());
-        assertEquals(1, model.calls().size(), "a denial needs no second run");
+        assertEquals(1, model.calls().size());
+        assertEquals(0, model.challengeCalls().size(), "a denial needs no payout check");
+    }
+
+    @Test
+    void strongDoubtBeforePayoutGivesUncertain() throws Exception {
+        model.alwaysJson(COVERED);
+        model.alwaysChallengeJson(STRONG_DOUBT);
+        JsonNode v = validateOk(POLICY, CLAIM);
+
+        assertEquals("UNCERTAIN", v.get("decision").asString());
+        assertEquals("RAISED_DOUBT", v.get("trace").get("payout_check").asString());
+        assertEquals("4.3", v.get("applicable_exclusions").get(0).get("article").asString());
+        assertTrue(v.get("requires_review").asBoolean());
     }
 
     @Test
