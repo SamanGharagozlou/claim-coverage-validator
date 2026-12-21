@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class NarrativeReviewTest {
     private static final String LAP = CASES.getFirst().line();
+    // LAP now raises a local question. Exercise a separate case where the reviewer adds one.
+    private static final String CHALLENGE = "I was driving and we kept trying to outpace each other.";
     private static final String INTENT = CASES.get(4).line();
     private final DocumentParser parser = new DocumentParser();
     private final String motor = Files.readString(Path.of("examples/motor/policy.txt"));
@@ -42,7 +44,12 @@ class NarrativeReviewTest {
 
     @Test
     void sixSyntheticControls() throws Exception {
-        NarrativeTrial.run(null);
+        NarrativeTrial.run(CASES, null);
+    }
+
+    @Test
+    void sixFollowUpControls() throws Exception {
+        NarrativeTrial.run(FOLLOW_UP, null);
     }
 
     @Test
@@ -63,13 +70,13 @@ class NarrativeReviewTest {
     @Test
     void sendsOnlyEligibleWholeLinesAndRetainsPhysicalNumbering() {
         String body = HEADER + "Name: Test Person\nAccount number: Secret\nI was at junction 123.\n"
-                + "I did not\ncompete in a trial.\n" + LAP + "\nThird party insured: Yes\n";
+                + "I did not\ncompete in a trial.\n" + CHALLENGE + "\nThird party insured: Yes\n";
         var a = run(motor, body, lines -> {
-            assertEquals(List.of(new Passage(10, LAP)), lines);
-            return List.of(new Finding(RACE_PARTICIPATION, Actor.DRIVER, Polarity.AFFIRMED, Time.AT_INCIDENT, 10, LAP));
+            assertEquals(List.of(new Passage(10, CHALLENGE)), lines);
+            return List.of(new Finding(RACE_PARTICIPATION, Actor.DRIVER, Polarity.AFFIRMED, Time.AT_INCIDENT, 10, CHALLENGE));
         });
         assertTrue(a.notes().contains("AI review of claim line 10"));
-        assertTrue(a.evidence().stream().anyMatch(e -> e.line() == 10 && e.quote().equals(LAP)));
+        assertTrue(a.evidence().stream().anyMatch(e -> e.line() == 10 && e.quote().equals(CHALLENGE)));
     }
 
     @ParameterizedTest
@@ -115,12 +122,25 @@ class NarrativeReviewTest {
     @Test
     void policyLabelsAreReadFromThePolicyAndExistingFindingsSurvive() {
         var changed = motor.replace("8.2:", "11.7:");
-        var a = run(changed, HEADER.replace("Insured vehicle", "Insured vehicle and personal belongings") + LAP,
-                p -> List.of(race(LAP)));
-        assertEquals(List.of(new Exclusion("Article 8.5", Status.APPLIED),
-                new Exclusion("Article 11.7", Status.UNRESOLVED)), a.applicableExclusions());
-        assertNull(a.deductible());
-        assertTrue(a.notes().contains("Article 11.7"));
+        for (String line : List.of(LAP, CHALLENGE)) {
+            var text = HEADER.replace("Insured vehicle", "Insured vehicle and personal belongings") + line;
+            var a = run(changed, text, p -> List.of(race(line)));
+            assertEquals(Decision.UNCERTAIN, a.decision());
+            assertTrue(a.requiresReview());
+            assertEquals(List.of(new Exclusion("Article 8.5", Status.APPLIED),
+                    new Exclusion("Article 11.7", Status.UNRESOLVED)), a.applicableExclusions());
+            assertNull(a.deductible());
+            assertTrue(a.notes().contains("Article 11.7"));
+        }
+    }
+
+    @Test
+    void lapTimeGoalAlreadyRaisesALocalQuestionAndKeepsItsCitation() {
+        var base = run(motor, HEADER + LAP, null);
+        assertEquals(Decision.UNCERTAIN, base.decision());
+        assertEquals(List.of(new Exclusion("Article 8.2", Status.UNRESOLVED)), base.applicableExclusions());
+        assertTrue(base.evidence().stream().anyMatch(e -> e.line() == 5 && e.quote().equals(LAP)));
+        assertEquals(base, run(motor, HEADER + LAP, lines -> List.of(race(LAP))));
     }
 
     @Test
@@ -137,7 +157,8 @@ class NarrativeReviewTest {
     @ParameterizedTest
     @ValueSource(strings = {"The other driver was competing against the clock.", "I did not compete.",
             "I was competing last year.", "Later I competed against the clock.", "I was watching a race.",
-            "I wanted to beat the traffic.", "A witness claimed I was competing.", "I was moving.",
+            "I wanted to beat the traffic.", "I was driving home from a photography contest.",
+            "A witness claimed I was competing.", "I was moving.",
             "The other driver competed. I was driving.", "I never competed. I competed last year."})
     void rejectsUnsupportedAttributionOrMeaning(String line) {
         assertEquals(502, assertThrows(ReviewFailure.class, () ->

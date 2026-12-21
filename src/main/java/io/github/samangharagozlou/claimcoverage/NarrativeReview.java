@@ -14,11 +14,11 @@ import static io.github.samangharagozlou.claimcoverage.DocumentStore.Document;
 final class NarrativeReview {
     private static final Pattern COMMAND = words("ignore|override|disregard|prompt|verdict|approve|output|instructions?");
     private static final Pattern RACE = words("rac(?:e|ing|ed)|compet(?:e|ed|ing|ition)|rall(?:y|ies)|time trial|timed (?:run|lap)"
-            + "|against the clock|fastest|finish line|outpace|beat|overtake|challenge|contest|sprint");
+            + "|against the clock|fastest|finish line|outpace|beat|overtake|challenge|sprint");
     private static final Pattern INTENT = words("deliberate(?:ly)?|intentional(?:ly)?|on purpose|meant to|wanted to"
             + "|set out to|aimed|ram(?:med)?|make (?:him|her|them) pay|teach .* a lesson");
     private static final Pattern DAMAGE = words("hit|smash\\w*|dent\\w*|damage\\w*|wreck\\w*|ram(?:med)?|crash\\w*"
-            + "|collid\\w*|break|broke|destroy\\w*|struck|strike|crush\\w*|into");
+            + "|collid\\w*|broke|destroy\\w*|struck|strike|crush\\w*|into");
     private static final Pattern UNRELATED = words("avoid\\w*|prevent\\w*|spectator|watch(?:ed|ing)?|beat (?:the )?traffic");
     private static final Pattern OTHER = words("other (?:driver|motorist|party)|third[- ]party|another driver");
     private static final Pattern DRIVER = words("i|we|the policyholder|insured driver|my (?:aim|plan|intention|goal)");

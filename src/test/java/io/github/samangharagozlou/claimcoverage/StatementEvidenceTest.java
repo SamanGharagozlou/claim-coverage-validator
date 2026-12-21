@@ -146,4 +146,72 @@ class StatementEvidenceTest {
             }
         }
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "I was driving to beat my friend's lap time.",
+            "I was driving against the clock to set the fastest lap.",
+            "I was driving to improve my lap record.",
+            "I was driving in a contest to find out who could reach the harbour first.",
+            "I was driving in a speed contest when I lost control.",
+            "I was driving and I entered a contest to see which vehicle would finish first."})
+    void drivingDoesNotClearACompetitiveObjective(String line) {
+        unresolved(check(line), "Article 8.2");
+        unresolved(check(line, new Finding(Topic.RACE_PARTICIPATION, Actor.DRIVER, Polarity.AFFIRMED,
+                Time.AT_INCIDENT, 6, line)), "Article 8.2");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "I was driving and I wanted to shatter my windscreen on a post.",
+            "I was driving and I planned to break the side mirror against a gate.",
+            "I was driving and I tried to crack my headlamp on the wall."})
+    void deliberateDamageToAPartRequiresReview(String line) {
+        unresolved(check(line), "Article 8.1");
+        unresolved(check(line, new Finding(Topic.INTENTIONAL_DAMAGE, Actor.DRIVER, Polarity.AFFIRMED,
+                Time.AT_INCIDENT, 6, line)), "Article 8.1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"I was driving when another driver deliberately crashed into my door.",
+            "I was driving as the other motorist intentionally rammed my car."})
+    void deliberateActionByAnotherMotoristKeepsItsActor(String line) {
+        var other = new Finding(Topic.INTENTIONAL_DAMAGE, Actor.THIRD_PARTY, Polarity.AFFIRMED,
+                Time.AT_INCIDENT, 6, line);
+        var base = check(line);
+        assertEquals(COVERED, base.decision());
+        assertFalse(base.requiresReview());
+        assertEquals(base, check(line, other));
+        assertThrows(ReviewFailure.class, () -> check(line, new Finding(other.topic(), Actor.DRIVER,
+                other.polarity(), other.time(), 6, line)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "I was driving home from a cooking contest.",
+            "I was driving and I wanted to break my journey for lunch.",
+            "I was driving and I wanted to shatter the stereotype.",
+            "I was driving and I did not try to beat my best lap time.",
+            "I was driving yesterday to beat my own lap time.",
+            "The other driver was trying to beat my lap time.",
+            "I was driving past a speed contest on my commute.",
+            "I was driving and I wanted to avoid breaking my mirror.",
+            "I was driving to beat the traffic."})
+    void contextAloneDoesNotEstablishConduct(String line) {
+        var a = check(line);
+        assertEquals(COVERED, a.decision(), a.notes());
+        assertFalse(a.requiresReview());
+        assertTrue(a.applicableExclusions().isEmpty());
+    }
+
+    @Test
+    void damageHasToBeTheGoal() {
+        for (String line : List.of("I was driving and I wanted to break my journey.",
+                "I was driving and I wanted to shatter a record.",
+                "I was driving and I tried to avoid a shattered windscreen.")) {
+            var f = new Finding(Topic.INTENTIONAL_DAMAGE, Actor.DRIVER, Polarity.AFFIRMED,
+                    Time.AT_INCIDENT, 6, line);
+            assertThrows(ReviewFailure.class, () -> check(line, f));
+        }
+    }
 }
